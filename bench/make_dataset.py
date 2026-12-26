@@ -12,6 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pillow_heif
+from graphics import KINDS, UNSEEN, draw
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 pillow_heif.register_heif_opener()
@@ -167,17 +168,32 @@ def variants(im, rng, k0):
         yield v(f"combo_{i}", x, J(q), scale=k, q=q, area=area, edits=ed)
 
 
+def tenth(im, k0, ext):
+    """A tenth of the size as JPG, then enlarged ten times into a lossless file: bigger in every sense, and far worse."""
+    for q in (90, 10):
+        x = jpeg(scaled(im, .1), q).resize(im.size, Image.BICUBIC); yield f"tenth_q{q}_up", x, ext, {}, dict(scale=.1 * k0, q=q, area=1., edits=[], fake="size")
+
+
+def add_tenth(task):
+    """Those two, for the pictures made before they were thought of."""
+    f, pid, split, out = task; full = opened(Path(out) / f); k0 = min(1, WORK / max(full.size)); rows = []
+    for name, x, ext, opt, truth in tenth(scaled(full, k0) if k0 < 1 else full, k0, "png"):
+        g = Path(f).parent / f"{name}.{ext}"; x.save(Path(out) / g, compress_level=1); rows.append(dict(file=g.as_posix(), picture=pid, split=split, variant=name, **truth))
+    return rows
+
+
 def build(task):
     src, box, pid, split, out, ai = task
     cv2.setNumThreads(1)
     rng = random.Random(zlib.crc32(pid.encode())); rows = []; d = Path(out) / "images" / pid; d.mkdir(parents=True, exist_ok=True)
-    full = opened(src)
+    drawn = src.startswith("graphic:"); full = draw(*src.split(":")[1:]) if drawn else opened(src)
     def row(f, name, **k): rows.append(dict(file=f.relative_to(out).as_posix(), picture=pid, split=split, variant=name, **k))
-    if box: full = full.crop(box); f = d / "original.jpg"; full.save(f, quality=95, subsampling=0)
+    if drawn: f = d / "original.webp"; full.save(f, lossless=True)
+    elif box: full = full.crop(box); f = d / "original.jpg"; full.save(f, quality=95, subsampling=0)
     else: f = d / ("original" + Path(src).suffix.lower()); shutil.copyfile(src, f)
-    row(f, "original", scale=1., q=96, area=1., edits=[])
+    row(f, "original", scale=1., q=100 if drawn else 96, area=1., edits=[])
     k0 = min(1, WORK / max(full.size)); im = scaled(full, k0) if k0 < 1 else full
-    for name, x, ext, opt, truth in variants(im, rng, k0):
+    for name, x, ext, opt, truth in (*variants(im, rng, k0), *tenth(im, k0, "bmp" if drawn else "png")):
         f = d / f"{name}.{ext}"; x.save(f, **opt); row(f, name, **truth)
     for n in (1, 3, 6, 9) if ai else ():
         g = Path(ai) / f"{n}.webp"
@@ -209,7 +225,10 @@ if __name__ == "__main__":
             if s in cut: jobs += [(s, b, f"{stem}_t{n}", split, str(out), None) for n, (b, _) in enumerate(cut[s])]
             else: jobs.append((s, None, stem, split, str(out), str(edits / Path(s).stem)))
         print(len(cut), "photos cut into tiles;", len(jobs), "pictures", flush=True)
+        jobs += [(f"graphic:{k}:{n}", None, f"{k}_{n}", "test" if n % 2 or k in UNSEEN else "tune", str(out), None) for k in KINDS for n in range(6)]
         jobs = [j for j in jobs if j[2] not in done]
+        rows = [json.loads(l) for l in open(labels)] if done else []; have = {r["picture"] for r in rows if r["variant"] == "tenth_q10_up"}; old = [(r["file"], r["picture"], r["split"], str(out)) for r in rows if r["variant"] == "original" and r["picture"] not in have]
         with open(labels, "a") as f:
+            for rows in pool.imap_unordered(add_tenth, old, 1): f.write("".join(json.dumps(r) + "\n" for r in rows)); f.flush()
             for n, rows in enumerate(pool.imap_unordered(build, jobs, 1), 1):
                 f.write("".join(json.dumps(r) + "\n" for r in rows)); f.flush(); print(f"{n}/{len(jobs)}", flush=True)

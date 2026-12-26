@@ -88,7 +88,7 @@ class Embedder:
             return v.round().to(t.int8).view(len(prepared), 8, -1).cpu().numpy()
 
 
-def neighbours(V, near=16, least=.6, device="cuda", step=256):
+def neighbours(V, near=16, least=.6, device="cuda", step=256, done=lambda n: None):
     """The nearest images of every image, by brute force on the GPU. V: (n, 8, dim) int8. Gives (i, j, k, similarity): turned(i, k) lies like j."""
     import torch
     F = torch.nn.functional; n = len(V); out = {}
@@ -96,12 +96,13 @@ def neighbours(V, near=16, least=.6, device="cuda", step=256):
         up = F.normalize(torch.from_numpy(V[:, 0]).to(device).float(), dim=1).half()
         for s in range(0, n, step):
             q = F.normalize(torch.from_numpy(V[s:s + step]).to(device).float(), dim=2).half(); m = len(q)
-            S = (q.flatten(0, 1) @ up.T).float().view(m, 8, n); best, k = S.max(1)
+            S = (q.flatten(0, 1) @ up.T).float().view(m, 8, n); best, k = S.max(1); k[S[:, 0] >= best - .02] = 0  # upright, unless turning it is clearly nearer
             best[torch.arange(m), torch.arange(s, s + m)] = -1
             v, j = best.topk(min(near, n - 1) if n > 1 else 0, 1); kk = k.gather(1, j); on = v >= least
             for i, b, c, d in zip((on.nonzero()[:, 0] + s).tolist(), j[on].tolist(), kk[on].tolist(), v[on].tolist()):
                 if (b, i) not in out or out[b, i][1] < d:
                     out.pop((b, i), None); out[i, b] = (c, d)
+            done(m)
     return [(i, j, k, d) for (i, j), (k, d) in out.items()]
 
 
@@ -272,6 +273,38 @@ class Comparer:
                 band = lambda x: self.blur(x, self.k6) - self.blur(x, self.k12); c, va, vb, both, m = self.ncc(band(a), band(b), mask, 13); on = m > 0; w = both.sqrt() * on; k = on.sum((1, 2, 3)).clamp(min=1); mean = lambda x: (x * on).sum((1, 2, 3)) / k
                 out[f"f{i}"] = (c * w).sum((1, 2, 3)) / w.sum((1, 2, 3)).clamp(min=1); out[f"e{i}"] = .5 * ((mean(va) + .02) / (mean(vb) + .02)).log()
             v = t.nan_to_num(t.stack([out[k].float() for k in self.found], 1)).cpu().numpy(); return [dict(zip(self.found, map(float, r))) for r in v], M.cpu().numpy()
+
+
+class Different:
+    """The strongest small difference between two copies, on the GPU: something drawn in, taken out or redrawn. Damage from saving, resizing and
+    recolouring is spread over the picture and stays low (0.3 to 1); a changed spot sticks out, however small."""
+    def __init__(self, device="cuda"):
+        import torch
+        self.t, self.F, self.device = torch, torch.nn.functional, torch.device(device)
+
+    def box(self, x, n):
+        return self.F.avg_pool2d(self.F.pad(x, (n // 2,) * 4, mode="replicate"), n, 1)
+
+    def __call__(self, a, b, M):
+        """a, b: small colour pictures. M maps b (0 to 1) onto a. 99 if they share too little to tell."""
+        t, F, box = self.t, self.F, self.box
+        with t.inference_mode():
+            up = lambda p: t.from_numpy(np.ascontiguousarray(p)).to(self.device).permute(2, 0, 1)[None].float(); a, b = up(a), up(b); (h, w), (H, W) = a.shape[-2:], b.shape[-2:]
+            back = np.linalg.inv(M); s = (abs(np.linalg.det(back[:2, :2])) * W * H / (w * h)) ** .5  # b's pixels for each of a's
+            if s > 1.3:
+                b = F.interpolate(b, (max(8, round(H / s)), max(8, round(W / s))), mode="area")
+            x, y = (t.arange(w, device=self.device) + .5) / w, (t.arange(h, device=self.device) + .5) / h; u, v = (float(r[0]) * x[None] + float(r[1]) * y[:, None] + float(r[2]) for r in back[:2])
+            b = F.grid_sample(b, t.stack([u * 2 - 1, v * 2 - 1], -1)[None].float(), mode="bicubic", padding_mode="border", align_corners=False); mask = ((u > .004) & (u < .996) & (v > .004) & (v < .996))[None, None].float()
+            edge = -F.max_pool2d(-mask, 9, 1, 4)
+            if edge.sum() < 2000:
+                return 99.
+            n = 3 if s > .625 else 5 if s > .33 else 9; fine = lambda p: ((p - box(p * mask, 41) / box(mask, 41).clamp(min=.05)) * mask)  # without slow changes of light
+            a, b = (fine(box(box(p, n), n)) for p in (a, b)); p, q = a[0].flatten(1), b[0].flatten(1); on = t.ones_like(p[0])
+            for _ in range(3):  # how b's colours follow from a's, leaving out what does not fit
+                g = t.cat([(p * on) @ p.T, (p * on) @ q.T], 1).double().cpu().numpy(); C = np.linalg.solve(g[:, :3] + np.eye(3) * (1 + 1e-4 * np.trace(g[:, :3])), g[:, 3:]).T
+                left = q - t.from_numpy(C).float().to(self.device) @ p; r = left.abs().amax(0); on = (r < 4 * r.median() + 2).float()
+            like = (q - left).view_as(b); d = box((left.view_as(b) * edge).abs().amax(1, keepdim=True), 3); busy = box((like * like).mean(1, keepdim=True), 21).clamp(min=0).sqrt()
+            return float((d / (3 + .6 * busy + 3 * d[edge > 0].median()) * edge).flatten().topk(40).values[-1])
 
 
 def read_gray(path):

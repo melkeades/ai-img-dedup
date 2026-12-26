@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width">
 <title>ai-img-dedup</title>
 <style>
-  :root { color-scheme: dark; --bg:#17181a; --panel:#222427; --line:#3a3d42; --text:#e9eaec; --dim:#9a9ea6; --accent:#ffb648; --bad:#ff8f7d; --row:25vh; --off:.9; }
+  :root { color-scheme: dark; --bg:#17181a; --panel:#222427; --line:#3a3d42; --text:#e9eaec; --dim:#9a9ea6; --accent:#ffb648; --bad:#ff8f7d; --row:25vh; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 "Segoe UI",system-ui,sans-serif; }
@@ -26,11 +26,12 @@
   header .grow { flex:1; min-width:120px; color:var(--dim); } header label { display:flex; gap:6px; align-items:center; font-size:13px; color:var(--dim); } header select { padding:6px 8px; color:var(--text); }
   [role=tablist] { display:flex; gap:4px; } [role=tab] { background:none; border-color:transparent; color:var(--dim); } [role=tab][aria-selected=true] { background:var(--panel); border-color:var(--line); color:var(--text); } [role=tab] b { font-weight:600; font-variant-numeric:tabular-nums; }
   .hint { text-align:center; color:var(--dim); padding:14px 16px 2px; margin:0; }
-  .group { padding:14px 12px; border-bottom:1px solid var(--line); content-visibility:auto; contain-intrinsic-size:auto calc(var(--row) + 29px); }
-  .pics { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; }
-  .pic { position:relative; height:var(--row); max-width:100%; padding:0; border:0; border-radius:3px; overflow:hidden; background:var(--panel); opacity:var(--off); flex:none; }
+  .group { padding:14px 12px; border-bottom:1px solid var(--line); content-visibility:auto; contain-intrinsic-size:auto calc(var(--row) + 50px); }
+  .pics { display:flex; flex-wrap:wrap; justify-content:center; gap:8px 6px; }
+  .item { max-width:100%; min-width:0; } .size { width:0; min-width:100%; padding-top:4px; color:#808080; font-size:12px; line-height:17px; text-align:center; font-variant-numeric:tabular-nums; }
+  .pic { position:relative; height:var(--row); max-width:100%; padding:0; border:0; border-radius:3px; overflow:hidden; background:var(--panel); }
   .pic img { display:block; width:100%; height:100%; object-fit:contain; }
-  .pic[aria-pressed=true] { opacity:1; box-shadow:0 0 0 3px var(--accent); }
+  .pic[aria-pressed=true] { box-shadow:0 0 0 3px var(--accent); }
   .pic .tick { position:absolute; top:6px; left:6px; width:22px; height:22px; border-radius:50%; background:var(--accent); color:#1b1303; font:700 14px/22px "Segoe UI",sans-serif; display:none; } .pic[aria-pressed=true] .tick { display:block; }
   .pic .info { position:absolute; inset:auto 0 0 0; padding:16px 8px 5px; background:linear-gradient(#0000,#000c); font-size:12px; text-align:left; color:#fff; opacity:0; pointer-events:none; overflow-wrap:anywhere; line-height:1.3; }
   .pic:hover .info, .pic:focus-visible .info { opacity:1; }
@@ -38,19 +39,23 @@
   #viewer { width:100vw; height:100vh; max-width:none; max-height:none; border:0; padding:0; background:#0d0e0f; color:var(--text); } #viewer .stage { position:absolute; inset:0 0 44px; overflow:hidden; cursor:zoom-in; } #viewer .stage.near { cursor:grab; }
   #viewer img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transform-origin:0 0; } #viewer .bar { position:absolute; inset:auto 0 0; height:44px; display:flex; gap:14px; align-items:center; padding:0 12px; } #viewer .bar span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } #viewer .bar button { padding:4px 10px; }
   dialog.ask { width:min(520px, calc(100vw - 32px)); color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:20px; } dialog::backdrop { background:#000a; } dialog.ask p { margin:0 0 14px; } dialog.ask .row { justify-content:flex-end; }
-  #reportBody { padding:16px; display:grid; gap:14px; max-width:1200px; margin:0 auto; } #reportBody .paths { overflow-wrap:anywhere; }
-  .moved { display:grid; grid-template-columns:64px 1fr 64px 1fr; gap:6px 12px; align-items:center; border-bottom:1px solid var(--line); padding:8px 0; content-visibility:auto; contain-intrinsic-size:auto 81px; } .moved img { width:64px; height:64px; object-fit:contain; background:var(--panel); border-radius:3px; } .moved div { overflow-wrap:anywhere; font-size:13px; } .moved small { color:var(--dim); display:block; }
+  #setup { max-width:760px; margin-top:7vh; padding-bottom:60px; } #setup .top { display:flex; justify-content:space-between; align-items:center; } h1 { font-size:20px; font-weight:600; margin:0; } h2 { font-size:13px; font-weight:400; color:var(--dim); margin:14px 0 0; }
+  #past { display:grid; gap:6px; } .job { display:grid; grid-template-columns:1fr auto; gap:2px 14px; text-align:left; padding:10px 14px; } .job b { font-weight:600; overflow-wrap:anywhere; } .job small { color:var(--dim); font-size:13px; } .job .n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; } .job.open small:last-child { color:var(--accent); }
+  .path { width:0; min-width:100%; padding-bottom:4px; color:#808080; font-size:12px; line-height:16px; text-align:center; overflow-wrap:anywhere; } #jobGroups .pics { align-items:flex-end; } #jobGroups .group { contain-intrinsic-size:auto calc(var(--row) + 110px); } .back { display:block; height:27px; margin:6px auto 0; padding:0 10px; font-size:12px; } .state { height:27px; margin-top:6px; line-height:27px; font-size:12px; color:#808080; text-align:center; } .item.gone .pic { opacity:.35; }
+  #settings { width:min(640px, calc(100vw - 32px)); color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:20px; } #settings form { display:grid; gap:16px; } #settings .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; } #settings input { width:100%; min-width:0; } #settings .row input { width:auto; } #settings .note { color:var(--dim); font-size:13px; } #settings .inside { display:grid; gap:16px; padding-top:14px; } summary { cursor:pointer; color:var(--dim); } .foot { display:flex; gap:8px; justify-content:flex-end; } .foot button:first-child { margin-right:auto; }
   html:has(dialog[open]) { overflow:hidden; }
-  @media (max-width:640px) { .moved { grid-template-columns:48px 1fr; } .moved img { width:48px; height:48px; } }
+  @media (max-width:640px) { #settings .two { grid-template-columns:1fr; } }
 </style>
 
 <form id="setup" class="panel">
+  <div class="top"><h1>ai-img-dedup</h1><button type="button" id="openSettings">Settings</button></div>
   <div class="field"><span>Folder</span>
     <div class="row"><input id="path" aria-label="Folder" required spellcheck="false"><button type="button" id="pick">Choose…</button></div></div>
   <fieldset class="field"><legend>Image types</legend><div class="checks" id="types"></div></fieldset>
   <label class="check switch"><span>Include all subfolders</span><input type="checkbox" role="switch" id="deep" checked></label>
   <button class="go">Find duplicates</button>
   <p class="error" id="setupError" role="alert"></p>
+  <h2 id="pastTitle" hidden>History</h2><div id="past"></div>
 </form>
 
 <section id="run" class="panel" hidden>
@@ -66,7 +71,6 @@
     <div role="tablist" aria-label="Duplicates" id="tabs"></div>
     <span class="grow" id="count"></span>
     <label>Row height <select id="rowSize"></select></label>
-    <label>Not selected <select id="offSize"></select></label>
     <button class="go" id="process">Process</button>
   </header>
   <p class="hint" id="hint"></p><p class="error hint" id="reviewError" role="alert"></p>
@@ -74,10 +78,25 @@
 </main>
 
 <main id="report" hidden>
-  <header><button class="home">New scan</button><button id="showMoved">Open folder</button><button id="toReview">Back to duplicates</button><span class="grow" id="reportCount"></span></header>
-  <div id="reportBody"></div>
+  <header><button class="home">Back</button><div role="tablist" aria-label="Removed images" id="jobTabs"></div><span class="grow" id="jobCount"></span><button id="showMoved">Open folder</button><button id="allBack">Put all back</button></header>
+  <p class="hint" id="jobHint" style="overflow-wrap:anywhere"></p><p class="error hint" id="jobError" role="alert" style="color:var(--bad)"></p>
+  <div id="jobGroups" role="tabpanel"></div>
 </main>
 
+<dialog id="settings" aria-label="Settings"><form method="dialog">
+  <label class="field"><span>Folder for removed images, made inside each folder you scan</span><input name="folder" required spellcheck="false"></label>
+  <div class="field"><label class="field"><span>Subfolder for each job</span><input name="job" required spellcheck="false"></label>
+    <span class="note">Time: HH hours, MM minutes, SS seconds. Date: YYYY year, MO month, DD day. Now it gives: <b id="folderNow"></b></span></div>
+  <label class="field"><span>How sure a copy must be before it may be removed (%)</span><input name="sure" type="number" min="80" max="99" required></label>
+  <details><summary>Models and Qdrant</summary><div class="inside">
+    <div class="field"><span>Folder with the LoMa model (after a restart)</span><div class="row"><input name="models" aria-label="Folder with the LoMa model" required spellcheck="false"><button type="button" data-pick="folder">Choose…</button></div></div>
+    <div class="field"><span>Qdrant program</span><div class="row"><input name="qdrant" aria-label="Qdrant program" required spellcheck="false"><button type="button" data-pick="file">Choose…</button></div></div>
+    <div class="two"><label class="field"><span>Graphics card number (after a restart)</span><input name="gpu" type="number" min="0" max="15" required></label>
+      <label class="field"><span>Closest images compared with each one</span><input name="near" type="number" min="4" max="64" required></label></div>
+  </div></details>
+  <p class="error" id="settingsError" role="alert"></p>
+  <div class="foot"><button type="button" id="settingsReset">Reset</button><button type="button" id="settingsCancel">Cancel</button><button class="go">Save</button></div>
+</form></dialog>
 <dialog class="ask" id="ask" aria-label="Process"><p id="askText"></p><p class="dim" id="askMore"></p><div class="row"><button id="askNo">Cancel</button><button class="go" id="askYes">Move them</button></div></dialog>
 <dialog id="viewer" aria-label="Full size"><div class="stage"><img alt=""></div><div class="bar"><button id="vPrev">◀</button><button id="vNext">▶</button><span></span><button id="vKeep"></button><button id="vClose">Close</button></div></dialog>
 
@@ -110,10 +129,32 @@ $('setup').onsubmit = async e => {
   try { await ask('/scan', { path: $('path').value, exts, deep: $('deep').checked }); remember('path', $('path').value); go('run'); poll(); }
   catch (err) { $('setupError').textContent = err.message; }
 };
-all('.home').forEach(b => b.onclick = () => go('setup'));
+all('.home').forEach(b => b.onclick = home);
+async function home() {
+  go('setup'); const { jobs, open } = await ask('/history'), when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const line = (cls, folder, small, n, note, act) => { const b = el('button', 'job ' + cls); b.type = 'button'; b.append(el('b', '', folder), el('span', 'n', n), el('small', '', small), el('small', 'n', note)); b.onclick = act; return b; };
+  $('pastTitle').hidden = !jobs.length && !open.length;
+  $('past').replaceChildren(
+    ...open.map(s => line('open', s.folder, when(s.made), plural(s.rows, 'row'), 'Not processed yet', async () => { try { await ask('/open', { scan: s.id }); await review(); } catch (err) { $('setupError').textContent = err.message; } })),
+    ...jobs.map(j => line('', j.folder, when(j.made), `${plural(j.moved, 'image')}, ${bytes(j.bytes)}`, j.back === j.moved ? 'All put back' : j.back ? `${j.back} put back` : j.there ? 'Removed' : 'Folder deleted', () => showJob(j.id))));
+}
+
+/* ---------- settings */
+const form = $('settings').firstChild, names = ['folder', 'job', 'sure', 'models', 'qdrant', 'gpu', 'near']; let settings, defaults;
+const fill = from => { names.forEach(n => form.elements[n].value = from[n]); folderNow(); $('settingsError').textContent = ''; };
+function folderNow() {
+  const d = new Date(), two = n => String(n).padStart(2, '0'), t = { YYYY: d.getFullYear(), MO: two(d.getMonth() + 1), DD: two(d.getDate()), HH: two(d.getHours()), MM: two(d.getMinutes()), SS: two(d.getSeconds()) };
+  $('folderNow').textContent = form.elements.folder.value + '\\' + form.elements.job.value.replace(/(?<![A-Za-z])(?:YYYY|MO|DD|HH|MM|SS)+(?![A-Za-z])/g, m => m.replace(/YYYY|MO|DD|HH|MM|SS/g, k => t[k]));
+}
+form.elements.folder.oninput = form.elements.job.oninput = folderNow;
+form.addEventListener('invalid', () => { form.querySelector('details').open = true; }, true);  // or a wrong value inside would stop saving without showing why
+$('openSettings').onclick = async () => { ({ now: settings, defaults } = await ask('/settings')); fill(settings); form.querySelector('details').open = false; $('settings').showModal(); };
+$('settingsReset').onclick = () => fill(defaults); $('settingsCancel').onclick = () => $('settings').close();
+form.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { const i = b.previousElementSibling, { path } = await ask('/pick', { at: i.value, kind: b.dataset.pick }); if (path) i.value = path; });
+form.onsubmit = async e => { e.preventDefault(); try { await ask('/settings', Object.fromEntries(names.map(n => [n, form.elements[n].value]))); $('settings').close(); } catch (err) { $('settingsError').textContent = err.message; } };
 
 /* ---------- 2: progress */
-const STEPS = [['read', 'Reading images'], ['vectors', 'Placing them in the vector space'], ['match', 'Checking the closest pairs'], ['best', 'Finding the best copy']];
+const STEPS = [['read', 'Reading images'], ['vectors', 'Placing them in the vector space'], ['near', 'Finding the closest images'], ['match', 'Checking the closest pairs'], ['best', 'Finding the best copy'], ['check', 'Making sure each one is a copy']];
 $('stop').onclick = () => { $('stop').disabled = true; ask('/stop', {}); };
 async function poll() {
   let j; try { j = await ask('/job'); } catch { $('runError').textContent = 'ai-img-dedup was closed.'; return; }
@@ -133,19 +174,20 @@ async function poll() {
 }
 
 /* ---------- 3: review */
-const TABS = [['unsure', "Can't decide", 'No copy is clearly the best one; the likeliest comes first. Click every image you want to keep. Rows with nothing selected are left alone.'],
-  ['sure', 'Sure', 'The selected image is almost certainly the best copy. Click to change what is kept.'],
-  ['likely', 'Likely', 'The selected image is probably the best copy, so look before you process. Click to change what is kept.']];
+const TABS = [['unsure', "Can't decide", 'No copy is clearly the best one. Click the one to keep and the rest of the row is moved. Rows with nothing selected are left alone.'],
+  ['sure', 'Sure', 'The selected image is almost certainly the best copy and the rest of the row is moved. Click another one to keep that instead.'],
+  ['likely', 'Likely', 'The selected image is probably the best copy, so look before you process. Click another one to keep that instead.'],
+  ['doubt', 'Maybe not copies', 'These look alike, but they may be different images, such as an edited version. Nothing here is moved unless you say so: if the two are copies, click the one to keep and the other is moved.']];
 let groups = [], images = {}, tab = 'unsure';
 $('rowSize').innerHTML = [10, 15, 20, 25, 30, 40, 50, 60, 75, 90].map(v => `<option value="${v}">${v}vh</option>`).join('');
-$('offSize').innerHTML = [100, 90, 80, 70, 60, 50, 40, 30, 20].map(v => `<option value="${v}">${v}%</option>`).join('');
-for (const [id, name, unit, def] of [['rowSize', '--row', 'vh', 25], ['offSize', '--off', '%', 90]]) {
+for (const [id, name, unit, def] of [['rowSize', '--row', 'vh', 25]]) {
   const set = () => { document.documentElement.style.setProperty(name, $(id).value + unit); remember(id, $(id).value); };
   $(id).value = remember(id) || def; if (!$(id).value) $(id).value = def; $(id).onchange = set; set();
 }
 const caption = im => `${im.rel}\n${im.w} × ${im.h}, ${bytes(im.bytes)}`;
 async function review() {
-  const r = await ask('/groups'); images = r.images; groups = r.groups; groups.forEach(g => g.keep = new Set(g.keep));
+  const r = await ask('/groups'); images = r.images; groups = r.groups; const pixels = id => images[id].w * images[id].h;
+  groups.forEach(g => { g.keep = new Set(g.keep); g.ids.sort((a, b) => pixels(b) - pixels(a) || images[b].bytes - images[a].bytes); });  // the largest first
   $('reviewError').textContent = (r.errors || []).length ? `${plural(r.errors.length, 'file')} could not be read:\n${r.errors.slice(0, 10).join('\n')}` : '';
   tab = (TABS.find(([t]) => groups.some(g => g.tab === t)) || TABS[0])[0]; draw(); go('review');
 }
@@ -161,20 +203,20 @@ function row(g) {
   const s = el('section', 'group'), box = el('div', 'pics'); s.setAttribute('aria-label', plural(g.ids.length, 'copy').replace('copys', 'copies'));
   g.ids.forEach((id, n) => {
     const im = images[id], b = el('button', 'pic'), pic = el('img'); b.type = 'button'; b.style.aspectRatio = `${im.w} / ${im.h}`;
-    Object.assign(pic, { src: `/thumb?id=${id}`, loading: 'lazy', alt: im.rel, draggable: false }); const info = el('span', 'info', caption(im)); info.style.whiteSpace = 'pre-line';
+    Object.assign(pic, { src: `/thumb?id=${id}`, loading: 'lazy', alt: im.rel, draggable: false }); const info = el('span', 'info', im.rel);
     const z = el('span', 'zoom', '⤢'); z.title = 'Full size'; b.append(pic, el('span', 'tick', '✓'), info, z); b.setAttribute('aria-pressed', g.keep.has(id));
-    b.onclick = e => e.target === z ? view(g, n) : toggle(g, id); b.onkeydown = e => { if (e.key === 'f') view(g, n); };
-    box.append(b);
+    b.onclick = e => e.target === z || e.ctrlKey || e.metaKey ? view(g, n) : toggle(g, id); b.onkeydown = e => { if (e.key === 'f') view(g, n); };
+    const item = el('div', 'item'); item.append(b, el('div', 'size', `${im.w} × ${im.h}, ${bytes(im.bytes)}`)); box.append(item);
   });
   g.el = box; s.append(box); return s;
 }
 let saving = Promise.resolve();
 function toggle(g, id) {
-  g.keep.has(id) ? g.keep.delete(id) : g.keep.add(id);
-  if (g.el) [...g.el.children].forEach((b, n) => b.setAttribute('aria-pressed', g.keep.has(g.ids[n])));
+  g.keep = new Set(g.keep.has(id) ? [] : [id]);  // one image stays, the rest go; clicking it again leaves the row alone
+  if (g.el) g.el.querySelectorAll('.pic').forEach((b, n) => b.setAttribute('aria-pressed', g.keep.has(g.ids[n])));
   counts(); const keep = [...g.keep]; saving = saving.then(() => ask('/keep', { group: g.id, keep })).catch(e => { $('reviewError').textContent = 'Your choice was not saved: ' + e.message; });
 }
-const leaving = () => groups.flatMap(g => g.keep.size ? g.ids.filter(id => !g.keep.has(id)) : []);
+const leaving = () => { const held = new Set(groups.flatMap(g => [...g.keep])); return [...new Set(groups.flatMap(g => g.keep.size ? g.ids.filter(id => !held.has(id)) : []))]; };  // kept in one row is kept in all
 function counts() {
   const out = leaving(), open = groups.filter(g => !g.keep.size).length;
   $('count').textContent = groups.length ? `${plural(out.length, 'image')} to remove, ${bytes(out.reduce((s, id) => s + images[id].bytes, 0))}` + (open ? ` · ${plural(open, 'row')} with nothing selected` : '') : '';
@@ -183,7 +225,7 @@ function counts() {
 
 /* ---------- full size: the arrows swap the copies in place, so a difference shows as a flicker */
 let at = null, zoom = null; const stage = document.querySelector('#viewer .stage'), big = stage.firstChild;
-function view(g, n) { at = { g, n: (n + g.ids.length) % g.ids.length }; const id = g.ids[at.n]; big.src = `/full?id=${id}`; document.querySelector('#viewer .bar span').textContent = `${at.n + 1} of ${g.ids.length}   ${caption(images[id]).replace('\n', '   ')}`; $('vKeep').textContent = g.keep.has(id) ? 'Selected ✓' : 'Select'; if (!$('viewer').open) { zoom = null; place(); $('viewer').showModal(); } }
+function view(g, n) { at = { g, n: (n + g.ids.length) % g.ids.length }; const id = g.ids[at.n]; const old = g.past, im = old ? g.images[id] : images[id]; big.src = `/full?id=${id}` + (old ? `&job=${old}` : ''); document.querySelector('#viewer .bar span').textContent = `${at.n + 1} of ${g.ids.length}   ${caption(im).replace('\n', '   ')}`; $('vKeep').hidden = !!old; if (!old) $('vKeep').textContent = g.keep.has(id) ? 'Selected ✓' : 'Select'; if (!$('viewer').open) { zoom = null; place(); $('viewer').showModal(); } }
 function place() { stage.classList.toggle('near', !!zoom); big.style.transform = zoom ? `translate(${zoom.x}px,${zoom.y}px) scale(${zoom.k})` : ''; }
 stage.onwheel = e => { e.preventDefault(); const z = zoom || { x: 0, y: 0, k: 1 }, k = Math.min(40, Math.max(1, z.k * Math.exp(-e.deltaY / 400))); zoom = k === 1 ? null : { k, x: e.clientX - (e.clientX - z.x) * k / z.k, y: e.clientY - (e.clientY - z.y) * k / z.k }; place(); };
 stage.onpointerdown = e => { e.preventDefault(); const from = zoom && { ...zoom }, x = e.clientX, y = e.clientY; let moved = false; stage.setPointerCapture(e.pointerId);
@@ -196,31 +238,52 @@ $('viewer').onkeydown = e => { if (e.key === 'ArrowLeft') view(at.g, at.n - 1); 
 /* ---------- 4: process and report */
 $('process').onclick = () => {
   const out = leaving(), open = groups.filter(g => !g.keep.size).length;
-  $('askText').textContent = `Move ${plural(out.length, 'image')} (${bytes(out.reduce((s, id) => s + images[id].bytes, 0))}) from all three tabs into a new folder inside the scanned folder?`;
+  $('askText').textContent = `Move ${plural(out.length, 'image')} (${bytes(out.reduce((s, id) => s + images[id].bytes, 0))}) from all tabs into a new folder inside the scanned folder?`;
   $('askMore').textContent = 'Nothing is deleted: check that folder, then delete it yourself.' + (open ? ` ${plural(open, 'row')} with nothing selected will be left as is.` : ''); $('ask').showModal();
 };
 $('askNo').onclick = () => $('ask').close();
 $('askYes').onclick = async () => {
   $('askYes').disabled = true; $('askYes').textContent = 'Moving…';
-  try { await saving; const r = await ask('/process', { keep: Object.fromEntries(groups.map(g => [g.id, [...g.keep]])) }); $('ask').close(); report(r); }
+  try { await saving; const r = await ask('/process', { keep: Object.fromEntries(groups.map(g => [g.id, [...g.keep]])) }); $('ask').close(); await showJob(r.id); }
   catch (err) { $('ask').close(); $('reviewError').textContent = err.message; scrollTo(0, 0); }
   $('askYes').disabled = false; $('askYes').textContent = 'Move them';
 };
-function report(r) {
-  $('reportCount').textContent = `${plural(r.moved.length, 'image')} moved, ${bytes(r.moved.reduce((s, m) => s + m.bytes, 0))}`;
-  const top = el('div', 'paths'); top.append(el('div', '', `Moved to ${r.folder}`), el('div', 'dim', `Report: ${r.files.join(', ')}`)); const body = [top];
-  if (r.failed.length) body.push(el('p', 'error', `${plural(r.failed.length, 'image')} not moved:\n` + r.failed.map(f => `${f.path}: ${f.why}`).join('\n')));
-  for (const m of r.moved) {
-    const d = el('div', 'moved'), pic = id => Object.assign(el('img'), { src: `/thumb?id=${id}`, loading: 'lazy', alt: '' }), side = (label, path, more) => { const t = el('div'); t.append(el('small', '', label), path, el('small', '', more)); return t; };
-    d.append(pic(m.id), side('Removed', m.from, `${m.w} × ${m.h}, ${bytes(m.bytes)}`), pic(m.origin_id), side('Its origin, kept at', m.origin, `${m.origin_w} × ${m.origin_h}, ${bytes(m.origin_bytes)}`)); body.push(d);
-  }
-  $('reportBody').replaceChildren(...body); go('report');
+/* ---------- 5: a past job */
+let past = null, pastTab = '';
+async function showJob(id) {
+  const r = await ask('/past?job=' + id), pixels = i => r.images[i].w * r.images[i].h; past = r; Object.values(r.images).forEach(im => im.rel = im.path);
+  r.groups.forEach(g => { g.past = r.id; g.images = r.images; g.ids = [...new Set(g.ids)].sort((a, b) => pixels(b) - pixels(a) || r.images[b].bytes - r.images[a].bytes); });
+  if (!r.groups.some(g => g.tab === pastTab)) pastTab = r.groups[0]?.tab;
+  $('jobError').textContent = r.failed.length ? `${plural(r.failed.length, 'image')} not moved:\n` + r.failed.map(f => `${f.path}: ${f.why}`).join('\n') : ''; drawJob(); go('report');
 }
-$('showMoved').onclick = () => ask('/show', {}); $('toReview').onclick = review;
+function drawJob() {
+  const r = past, out = Object.values(r.images).filter(im => im.state !== 'kept'), n = s => out.filter(im => im.state === s).length, base = r.scanned.replace(/\\+$/, '') + '\\';
+  $('jobTabs').replaceChildren(...TABS.filter(([t]) => r.groups.some(g => g.tab === t)).map(([t, name]) => { const b = el('button', '', name + ' '); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', t === pastTab); b.append(el('b', '', r.groups.filter(g => g.tab === t).length)); b.onclick = () => { pastTab = t; drawJob(); scrollTo(0, 0); }; return b; }));
+  $('jobCount').textContent = `${plural(out.length, 'image')} removed, ${bytes(out.reduce((s, im) => s + im.bytes, 0))}` + (n('back') ? ` · ${n('back')} put back` : '') + (n('gone') ? ` · ${n('gone')} no longer in the folder` : '');
+  $('jobHint').textContent = `${r.scanned}  →  ${r.folder.startsWith(base) ? r.folder.slice(base.length) : r.folder}`; $('allBack').disabled = !n('moved'); $('showMoved').disabled = !r.there;
+  $('jobGroups').replaceChildren(...r.groups.filter(g => g.tab === pastTab).map(g => {
+    const s = el('section', 'group'), box = el('div', 'pics');
+    g.ids.forEach((id, k) => {
+      const im = r.images[id], item = el('div', 'item' + (im.state === 'gone' ? ' gone' : '')), b = el('button', 'pic'), pic = el('img'), path = el('div', 'path', im.path.startsWith(base) ? im.path.slice(base.length) : im.path); path.title = im.path; b.type = 'button'; b.style.aspectRatio = `${im.w} / ${im.h}`;
+      Object.assign(pic, { src: `/thumb?job=${r.id}&id=${id}`, loading: 'lazy', alt: im.path, draggable: false }); b.append(pic, el('span', 'tick', '✓')); if (im.state === 'kept') b.setAttribute('aria-pressed', true); b.onclick = () => im.state === 'gone' || view(g, k);
+      item.append(path, b, el('div', 'size', `${im.w} × ${im.h}, ${bytes(im.bytes)}`));
+      if (im.state === 'moved') { const u = el('button', 'back', 'Put back'); u.type = 'button'; u.onclick = () => back([+id], u); item.append(u); } else item.append(el('div', 'state', { kept: 'Kept', back: 'Put back ✓', gone: 'Deleted' }[im.state]));
+      box.append(item);
+    });
+    s.append(box); return s;
+  }));
+}
+async function back(ids, button) {
+  button.disabled = true; const y = scrollY;
+  try { const r = await ask('/back', { job: past.id, images: ids }); await showJob(past.id); scrollTo(0, y); if (r.failed.length) $('jobError').textContent = 'Not put back:\n' + r.failed.map(f => `${f.path}: ${f.why}`).join('\n'); }
+  catch (err) { $('jobError').textContent = err.message; }
+  button.disabled = button.id === 'allBack' && !Object.values(past.images).some(im => im.state === 'moved');
+}
+$('allBack').onclick = () => back(null, $('allBack')); $('showMoved').onclick = () => ask('/show', { job: past.id });
 
 (async () => {
   const j = await ask('/job'); types(j.types); const s = j.stage;
-  if (s === 'finished') review(); else if (!['idle', 'stopped', 'failed'].includes(s)) { go('run'); poll(); }
+  if (s === 'finished') review(); else if (!['idle', 'stopped', 'failed'].includes(s)) { go('run'); poll(); } else home();
 })();
 </script>
 </html>

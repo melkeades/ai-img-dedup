@@ -4,11 +4,15 @@ Find the copies of each picture in a folder and keep the best one. Double-click 
 
 1. Choose a folder, the image types and whether to include subfolders.
 2. The images are read, placed in a vector space and saved in a database (`data/`). Scanning the same folder again only reads what changed.
-3. Review three tabs of rows. Click an image to keep it or not; you can keep several in a row. **⤢** opens it full size, and the arrow keys swap the copies in place.
-   - **Can't decide**: nothing is selected, the likeliest best copy comes first. Rows with nothing selected are left alone.
+3. Review the tabs of rows, the largest image first. Click the image to keep; the rest of its row is moved. Ctrl+click opens it full size, and the arrow keys swap the copies in place.
+   - **Can't decide**: nothing is selected. Rows with nothing selected are left alone.
+   - **Maybe not copies**: two images that look alike but may be different, such as an edited version. Never moved unless you pick one.
    - **Sure**: the best copy is selected.
    - **Likely**: the best copy is selected, but look first.
-4. **Process** moves everything that is not selected into `Duplicates-<date>` inside the scanned folder, keeping the subfolders. Nothing is deleted. `report.csv` and `report.json` in there say where each image was and where its origin is.
+4. **Process** moves everything that is not selected into `_img-dedup\<date and time>` inside the scanned folder, keeping the subfolders. Nothing is deleted. `report.csv` and `report.json` in there say where each image was and where its origin is.
+5. The first screen lists every job, and scans not processed yet. Open a job to see what was removed, with the paths, and to **put images back**; a file that is already there is never overwritten.
+
+**Settings** has the folder names, how sure a copy must be, the LoMa folder, Qdrant and the graphics card.
 
 Copies means: resized, compressed, converted, cropped, mirrored, turned, recoloured, black and white, bordered, captioned, or several of these. Different photos of one subject, burst shots and AI edits are not copies.
 
@@ -16,15 +20,32 @@ Copies means: resized, compressed, converted, cropped, mirrored, turned, recolou
 
 | Step | With | Why |
 |---|---|---|
-| Vector space | DINOv3 Large (2025), 8 vectors per image: turned and mirrored | the original was among the 20 nearest pictures 99.9% of the time |
+| Vector space | DINOv3 Large (2025), 8 vectors per image: turned and mirrored; stored in Qdrant, searched on the GPU (Qdrant itself only searches on the CPU) | the original was among the 20 nearest pictures 99.9% of the time |
 | Check the close pairs | LoMa-B64 (2026) lines the two up, then the overlap is compared | distance alone also lets in 80% of AI edits |
+| Is it surely a copy? | every image against the one its row keeps: LoMa again, and the strongest small difference between the two | one spot drawn in or redrawn makes it another picture |
 | Best copy | the same spots of every copy, at full resolution: real detail, compression, colour, clipping, what was cropped | file size and pixel count can lie |
 
-`vision.py` has the first two, `quality.py` the third, `app.py` the rest. `check.npz` and `best.npz` are two small decisions trained on the test set by `bench/learn_check.py` and `bench/learn_quality.py`.
+`vectordb.py` has Qdrant, `vision.py` the comparing, `quality.py` the best copy, `app.py` the rest. Qdrant is a program of its own (`data/qdrant`), started and ended with this one and reachable only from this PC. The history, the settings and the vectors are in `data/`. `check.npz` and `best.npz` are two small decisions trained on the test set by `bench/learn_check.py` and `bench/learn_quality.py`.
 
 Everything heavy runs on GPU 0 with PyTorch; the CPU decodes the image files. On scans of more than about 500 images Triton makes the matcher 1.6 times as fast; the first such scan spends half a minute compiling.
 
-Models are read from `G:\ai-img-dedup-models` (change it with the `DEDUP_MODELS` variable) or downloaded on first use.
+DINOv3 is in the usual Hugging Face folder (`HF_HOME`), LoMa in `G:\ai-img-dedup-models` (change it in Settings). Both are downloaded on first use if missing.
+
+## The database
+
+The vectors are in Qdrant 1.21.0, everything else (files, scans, rows, history) in SQLite. Qdrant only stores them: the app loads them all and the GPU compares every image with every other one, so no copy is missed by a shortcut. Qdrant uses a GPU only to build its index, never to search.
+
+The same vectors in SQLite and in Qdrant (RTX 5090, median of 3 loads; both gave identical vectors and identical pairs):
+
+| | SQLite, 1,000 images | Qdrant, 1,000 | SQLite, 7,000 | Qdrant, 7,000 |
+|---|---|---|---|---|
+| Load | 0.02 s | 0.45 s | 0.14 s | 2.1 s |
+| Save | 0.11 s | 0.68 s | 0.81 s | 4.2 s |
+| Start | none | 2.3 s | none | 0.8 s |
+| On disk | 16 MB | 106 MB | 115 MB | 241 MB |
+| GPU search | 0.1 s | 0.1 s | 0.35 s | 0.35 s |
+
+With 100,000 made-up images SQLite loads in 1.9 s (1.6 GB) and the GPU search takes 4.4 s.
 
 ## Test results
 
@@ -46,23 +67,24 @@ The test set is made from 60 photos: 120 pictures with 56 damaged or edited copi
 
 | Method | Right when one is clearly best | Would remove a strictly better copy |
 |---|---|---|
-| **This program** | **96%** | **3.5%**, and 1.3% of the picks it makes itself |
+| **This program** | **96%** | **3.7%**, and 1.4% of the picks it makes itself |
 | Biggest file | 88% | 9% |
 | Most pixels | 87% | 11% |
 | Q-ReAlign Mini (2026 quality model) | 64% | 24% |
 
-**The whole program** on four made-up folders (577 images, 0 to 4 copies of each picture, 28 AI edits mixed in)
+**The whole program** on eight made-up folders (634 copies to find, AI edits mixed in). The limits were chosen with some of the same photos, so expect a little worse on others.
 
-- 355 of 356 copies found.
-- 51 rows in Sure, 55 in Likely, 51 in Can't decide. None of the 106 selected images had a strictly better copy in its row.
-- Different pictures were mixed in 3 rows, 2 in Can't decide and 1 in Likely, all from one 3D render that repeats the same cars.
-- 7 of the 28 AI edits landed in a row: 6 in Can't decide, 1 in Likely, none in Sure.
+- None of the 379 images it would move was a different picture or an AI edit.
+- 462 copies were joined, 152 were shown in Maybe not copies, 20 were missed.
+- Where one copy was clearly the best, the pick was wrong in 4 of 179 rows, all in Likely.
 
-**Speed** (960 images of up to 9 megapixels, 118 groups, RTX 5090): 1 min 45 s once the GPU is warm: reading 15 s, vectors 17 s, close pairs 39 s, best copy 32 s. The very first scan took 3 min, as it loads the models and compiles.
+**Speed** before Qdrant and the last check (960 images of up to 9 megapixels, 118 groups, RTX 5090): 1 min 45 s once the GPU is warm: reading 15 s, vectors 17 s, close pairs 39 s, best copy 32 s. The very first scan took 3 min, as it loads the models and compiles.
 
 ## Limits
 
-- A first-generation AI edit is nearly identical to its source, and some still land in a row. Most go to Can't decide.
+- The small pictures the page shows take about 227 KB per image: 23 GB for 100,000 images, in `data/`.
+- All vectors are in memory at once, 16 KB per image. That is fine for 100,000 images (1.6 GB) but not for 2 million (32 GB), which would have to be read in parts.
+- Recoloured, captioned, framed and watermarked copies mostly land in Maybe not copies: the program cannot know whether they are wanted.
 - Crops of plain wall or sky have nothing to line up and can be missed.
 - If a copy was only mirrored, turned or slightly recoloured, nothing in it says which one came first, so expect those in Can't decide.
 

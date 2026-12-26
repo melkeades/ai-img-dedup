@@ -3,11 +3,11 @@ all8: also the 7 turned and mirrored versions of each image. Writes results/raw/
 import json, os, sys, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-os.environ.setdefault("HF_HUB_CACHE", "G:/ai-img-dedup-models/hub"); os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["HF_HUB_OFFLINE"] = "1"
 import cv2, numpy as np, torch
 import torch.nn.functional as F
 from PIL import Image
-D = Path(__file__).parent / "data"; HUB = Path("G:/ai-img-dedup-models/hub")
+D = Path(__file__).parent / "data"; HUB = Path(os.environ.get("HF_HOME", "D:/huggingface")) / "hub"
 snap = lambda repo, hub=HUB: str(next((hub / ("models--" + repo.replace("/", "--")) / "snapshots").iterdir()))
 name = sys.argv[1]; all8 = "all8" in sys.argv; torch.set_grad_enabled(False); torch.backends.cuda.matmul.allow_tf32 = True
 

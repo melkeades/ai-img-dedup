@@ -136,14 +136,117 @@ def pair(a, b):
     return np.nan_to_num(np.array(f, np.float32), nan=0., posinf=20, neginf=-20)
 
 
+def swapped(x):
+    """The clues of pair(b, a), from those of pair(a, b). What a shows more of is what b shows less of: a plain minus would mix those two up."""
+    y = -x; more, less, hue = (NAMES.index(k) for k in ("more", "less", "huegap")); y[:, more], y[:, less], y[:, hue] = -x[:, less], -x[:, more], x[:, hue]
+    return y
+
+
 def at_least_as_good(measured):
     """n x n: how sure it is that copy i is at least as good as copy j. And how sure that the two are equally good."""
     if not hasattr(at_least_as_good, "net"):
         at_least_as_good.net = Small(Path(__file__).parent / "best.npz")
     net = at_least_as_good.net; n = len(measured); ij = [(i, j) for i in range(n) for j in range(i + 1, n)]
-    x = np.stack([pair(measured[i], measured[j]) for i, j in ij]); y = -x; e = NAMES.index("huegap"); y[:, e] = x[:, e]
+    x = np.stack([pair(measured[i], measured[j]) for i, j in ij]); y = swapped(x)
     p, q = (np.stack([net(np.clip(v / net.z[f"{k}_k"], -6, 6), "f.", k) for k in range(net.n)]).mean(0) for v in (x, y))
     p = (p + q[:, [1, 0, 2, 3]]) / 2; good, same = np.ones((n, n)), np.zeros((n, n))
     for (i, j), v in zip(ij, p):
         good[i, j], good[j, i] = v[0] + v[2], v[1] + v[2]; same[i, j] = same[j, i] = v[2]
     return good, same
+
+
+# ---------------------------------------------------------------- enlarged copies: big files with little in them
+
+def looks_enlarged(m):
+    """Whether a copy holds much less detail than its pixels could: a quick first look."""
+    return m["px"] / 2 >= 1.6 * real(m, np.isfinite(m["block"]))[1]
+
+
+LUMA = [16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99]
+CHROMA = [17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99] + [99] * 32
+SHRINKS, JPGS = (1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15), (95, 80, 60, 35)
+
+
+class Enlarged:
+    """Tells, on the GPU, whether one copy is only a shrunk and enlarged version of another."""
+    def __init__(self, device="cuda"):
+        import torch
+        self.t, self.F, self.device = torch, torch.nn.functional, torch.device(device); T = lambda v: torch.tensor(np.asarray(v), device=self.device, dtype=torch.float32)
+        self.kept = {}; k, n = np.mgrid[:8, :8]; self.dct = T(np.cos((2 * n + 1) * k * np.pi / 16) * np.where(k, .5, 8 ** -.5)); self.ycc = T([[.299, .587, .114], [-.168736, -.331264, .5], [.5, -.418688, -.081312]]); self.rgb = T([[1, 0, 1.402], [1, -.344136, -.714136], [1, 1.772, 0]])
+        scale = [5000 // q if q < 50 else 200 - 2 * q for q in JPGS]; self.steps = [T([np.clip((np.array(v) * k + 50) // 100, 1, 255) for k in scale]).view(-1, 1, 1, 8, 8) for v in (LUMA, CHROMA)]
+
+    def level(self, z):
+        return z.round().clamp(0, 255)
+
+    def share(self, n, m, lo, hi):
+        """How much each of n pixels gives to pixels lo to hi, when they are averaged down to m. And which of the n those need."""
+        t = self.t; k = n / m; a, b = int(lo * k), min(n, int(np.ceil(hi * k - 1e-9))); at = t.arange(lo, hi, device=self.device, dtype=t.float64)[:, None] * k; p = t.arange(a, b, device=self.device, dtype=t.float64)
+        return ((t.minimum(at + k, p + 1) - t.maximum(at, p)).clamp(min=0) / k).float(), a, b
+
+    def shrink(self, z, h, w):
+        for k in ((z.shape[-2], h), (z.shape[-1], w)):  # most windows are the same size, so these are kept
+            if k not in self.kept:
+                self.kept.update({k: self.share(*k, 0, k[1])[0]})
+        z = self.level(self.kept[z.shape[-2], h] @ z @ self.kept[z.shape[-1], w].T)
+        if len(self.kept) > 500:
+            self.kept.clear()
+        return z
+
+    def enlarge(self, z, size, kind):
+        return self.level(self.F.interpolate(z, size, mode=kind, align_corners=False))
+
+    def saved(self, c, step):
+        """One colour plane after JPG's rounding, at every quality."""
+        q, _, h, w = c.shape; b = c.view(q, h // 8, 8, w // 8, 8).transpose(2, 3) - 128; f = self.dct @ b @ self.dct.T
+        return self.level((self.dct.T @ ((f / step).round() * step) @ self.dct).transpose(2, 3).reshape(-1, 1, h, w) + 128)
+
+    def jpg(self, z):
+        """One picture (1 x 3 x h x w) after a JPG save at each quality in JPGS, colours at half size as usual."""
+        F = self.F; h, w = z.shape[-2:]; y = F.pad(self.t.einsum("ij,njhw->nihw", self.ycc, z), (0, -w % 16, 0, -h % 16), mode="replicate"); y = self.level(y + self.t.tensor([0., 128, 128], device=self.device).view(1, 3, 1, 1))
+        lum = self.saved(y[:, :1], self.steps[0]); c = [F.interpolate(self.saved(self.level(F.avg_pool2d(y[:, i:i + 1], 2)), self.steps[1]), scale_factor=2, mode="bilinear", align_corners=False) - 128 for i in (1, 2)]
+        return self.level(self.t.einsum("ij,njhw->nihw", self.rgb, self.t.cat([lum, *c], 1)))[..., :h, :w]
+
+    def closest(self, x, y):
+        """How near x can be brought to y (in brightness levels) by shrinking and enlarging it, with or without a JPG save, and the shrink that took."""
+        h, w = y.shape[-2:]; miss = lambda z: (z - y).square().mean((1, 2, 3)).sqrt(); kinds = ("bicubic", "bilinear")
+        small = [self.shrink(x, max(8, round(h / f)), max(8, round(w / f))) for f in SHRINKS]
+        got = self.t.cat([miss(x), miss(self.jpg(x)), *(miss(self.enlarge(s, (h, w), k)) for s in small for k in kinds)]).tolist(); n = 1 + len(JPGS)
+        tries = sorted((v, i // 2, kinds[i % 2]) for i, v in enumerate(got[n:])); best = [(min(got[:n]), 1.), (tries[0][0], SHRINKS[tries[0][1]])]
+        more = self.t.stack([miss(self.enlarge(self.jpg(small[i]), (h, w), k)).amin() for _, i, k in tries[:2]]).tolist()
+        return min(best + [(v, SHRINKS[i]) for v, (_, i, _) in zip(more, tries)])
+
+    def lay(self, pixels, P, w, h):
+        """The part of a picture seen in a window of w x h pixels. P maps the picture (0 to 1) onto the window."""
+        t = self.t; H, W = pixels.shape[:2]; s = abs(np.linalg.det(P[:, :2] / (W, H))) ** .5; w2, h2 = (max(1, round(W * s)), max(1, round(H * s))) if s < .9 else (W, H)
+        back = np.linalg.inv(np.vstack([P, [0, 0, 1]]))[:2] * [[w2], [h2]]; c = np.array([[0, 0, 1], [w, 0, 1], [0, h, 1], [w, h, 1]]) @ back.T  # window pixels to pixels of the picture
+        lo = np.clip(np.floor(c.min(0)) - 3, 0, (w2 - 1, h2 - 1)).astype(int); hi = np.clip(np.ceil(c.max(0)) + 3, lo + 1, (w2, h2)).astype(int); up = lambda z: t.from_numpy(np.ascontiguousarray(z)).to(self.device).permute(2, 0, 1)[None].float()
+        if s < .9:
+            (a, x0, x1), (b, y0, y1) = self.share(W, w2, lo[0], hi[0]), self.share(H, h2, lo[1], hi[1]); z = self.level(b @ up(pixels[y0:y1, x0:x1]) @ a.T)
+        else:
+            z = up(pixels[lo[1]:hi[1], lo[0]:hi[0]])
+        x, y = (t.arange(k, device=self.device, dtype=t.float32) + .5 for k in (w, h)); size = hi - lo
+        grid = t.stack([(float(back[i, 0]) * x[None] + float(back[i, 1]) * y[:, None] + float(back[i, 2] - lo[i])) * (2 / size[i]) - 1 for i in (0, 1)], -1)
+        return self.level(self.F.grid_sample(z, grid[None], mode="bicubic", padding_mode="border", align_corners=False))
+
+    def __call__(self, a, b, ref):
+        """Whether b is what is left of a after shrinking it at least 3 times and enlarging it again. a, b: (pixels, measured); ref: the small reference picture.
+        Shrinking a must give b, and nothing simple may bring b back to a. Right on 99% of such copies and wrong on none (the pictures of bench/limits.py),
+        but heavy noise or sharpening on a soft picture can fool it, so it only suggests."""
+        rh, rw = ref.shape[:2]; (pa, ma), (pb, mb) = a, b; cw = min(max(ma["px"], mb["px"]), 1500 * rw / max(rw, rh)); ch = cw * rh / rw
+        back = [np.linalg.inv(np.vstack([m["M"][:2], [0, 0, 1]])) for m in (ma, mb)]; e = np.abs(cv2.Laplacian(cv2.cvtColor(ref, cv2.COLOR_RGB2GRAY), cv2.CV_32F)); at = None
+        for k in (1, .66, .45):  # the busiest part that both copies show
+            w, h = min(900, cw) * k, min(600, ch) * k; best = -1
+            for y in np.linspace(0, 1 - h / ch, 6):
+                for x in np.linspace(0, 1 - w / cw, 6):
+                    c = np.array([[x, y, 1], [x + w / cw, y, 1], [x, y + h / ch, 1], [x + w / cw, y + h / ch, 1]])
+                    if all((-.004 <= (c @ B.T)[:, :2]).all() and ((c @ B.T)[:, :2] <= 1.004).all() for B in back):
+                        v = float(e[int(y * rh):int((y + h / ch) * rh) + 1, int(x * rw):int((x + w / cw) * rw) + 1].sum())
+                        if v > best: best, at = v, (x * cw, y * ch, int(w), int(h))
+            if at: break
+        if not at or min(at[2:]) < 100:
+            return False
+        with self.t.inference_mode():
+            x, y = (self.lay(p, np.diag([cw, ch]) @ m["M"][:2] - [[0, 0, at[0]], [0, 0, at[1]]], *at[2:]) for p, m in (a, b)); left, f = self.closest(x, y)
+            if left > 25 or f < 3 or mb["px"] < 2 * cw / f:
+                return False
+            return self.closest(y, x)[0] >= (1.5 * max(left, .5) if left <= 12.5 else 3 * left)

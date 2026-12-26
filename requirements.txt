@@ -11,3 +11,4 @@ pillow==13.0.0
 pillow-heif==1.9.0
 hf_xet
 triton-windows==3.6.0.post26
+qdrant-client==1.21.0

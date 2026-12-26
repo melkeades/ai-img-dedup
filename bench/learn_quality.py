@@ -6,14 +6,13 @@ from pathlib import Path
 import numpy as np, torch
 from torch import nn
 D = Path(__file__).parent; sys.path.insert(0, str(D.parent))
-sys.path.insert(0, str(D)); from quality import NAMES
+sys.path.insert(0, str(D)); from quality import NAMES, swapped
 from clues import FREE, pairs_of, truth
 class Net(nn.Module):
     def __init__(s, n, h=96): super().__init__(); s.f = nn.Sequential(nn.Linear(n, h), nn.ReLU(), nn.Linear(h, h), nn.ReLU(), nn.Linear(h, 4)); s.register_buffer("k", torch.ones(n))
     def forward(s, x): return s.f((x / s.k).clamp(-6, 6))
 
-FLIP = [1, 0, 2, 3]; EVEN = [NAMES.index("huegap")]
-def flip(x): y = -x; y[:, EVEN] = x[:, EVEN]; return y
+FLIP = [1, 0, 2, 3]; flip = swapped
 def probs(nets, x):
     x = torch.from_numpy(x).cuda() if isinstance(x, np.ndarray) else x
     with torch.no_grad(): return sum((n(x).softmax(1) + n(flip(x)).softmax(1)[:, FLIP]) / 2 for n in nets) / len(nets)
