@@ -1,0 +1,7 @@
+__pycache__/
+.venv/
+bench/data/
+bench/results/raw/
+data/
+*.log
+settings.json
