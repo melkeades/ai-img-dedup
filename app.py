@@ -12,9 +12,9 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).parent
 DATA = Path(os.environ.get("DEDUP_DATA", HERE / "data"))
 SETTINGS = DATA / "settings.json"  # only what differs from the defaults
-DEFAULTS = {"folder": "_img-dedup", "job": "YYYY-MO-DD-HH-MM", "sure": 90, "near": 16, "models": os.environ.get("DEDUP_MODELS", r"G:\ai-img-dedup-models"), "qdrant": str(HERE / "data" / "qdrant" / "qdrant.exe"), "gpu": 0}
+DEFAULTS = {"folder": "_img-dedup", "job": "YYYY-MO-DD-HH-MM", "sure": 90, "near": 16, "models": os.environ.get("DEDUP_MODELS", r"G:\ai-img-dedup-models"), "gpu": 0}
 RANGES = {"sure": (80, 99), "near": (4, 64), "gpu": (0, 15)}
-WORDS = {"sure": "How sure a copy must be", "near": "The number of neighbours", "gpu": "The graphics card"}
+WORDS = {"sure": "The percentage for a sure copy", "near": "The number of neighbours", "gpu": "The graphics card"}
 STAMP = re.compile(r"(?<![A-Za-z])(?:YYYY|MO|DD|HH|MM|SS)+(?![A-Za-z])")
 
 
@@ -53,8 +53,6 @@ def load_settings():
 
 def save_settings(new):
     new = check_settings(new)
-    if not Path(new["qdrant"]).is_file():
-        raise ValueError(f"Qdrant is not there: {new['qdrant']}")
     if not Path(new["models"]).is_dir():
         raise ValueError(f"The LoMa folder is not there: {new['models']}")
     SETTINGS.write_text(json.dumps({k: v for k, v in new.items() if v != DEFAULTS[k]}, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -71,7 +69,7 @@ for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 
-import quality, vectordb, vision
+import quality, vision
 
 PORT = int(os.environ.get("DEDUP_PORT", 8299))
 COMPILED = DATA / "compiled"; os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(COMPILED))
@@ -98,17 +96,6 @@ class Stopped(Exception):
     pass
 
 
-store = None
-
-
-def vectors_db():
-    global store
-    cfg = load_settings()
-    if not store or str(store.program) != cfg["qdrant"]:
-        store = vectordb.Store(cfg["qdrant"], DATA / "vectors", f"dinov3-large-{vision.Embedder.size}-8-ways", vision.Embedder.dim)
-    return store.start()
-
-
 # ---------------------------------------------------------------- the database
 
 def db():
@@ -127,6 +114,7 @@ def make_db():
     con = db()
     con.executescript("""
     CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, path TEXT UNIQUE COLLATE NOCASE, size INTEGER, mtime INTEGER, w INTEGER, h INTEGER, frames INTEGER, error TEXT);
+    CREATE TABLE IF NOT EXISTS vectors(file INTEGER REFERENCES files(id) ON DELETE CASCADE, model TEXT, v BLOB, PRIMARY KEY(file, model));
     CREATE TABLE IF NOT EXISTS scans(id INTEGER PRIMARY KEY, folder TEXT, made TEXT, state TEXT, errors TEXT);
     CREATE TABLE IF NOT EXISTS groups(id INTEGER PRIMARY KEY, scan INTEGER REFERENCES scans(id) ON DELETE CASCADE, tab TEXT, sure REAL, done INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS members(grp INTEGER REFERENCES groups(id) ON DELETE CASCADE, file INTEGER REFERENCES files(id), place INTEGER, keep INTEGER, PRIMARY KEY(grp, file));
@@ -197,9 +185,10 @@ def read_images(con, pool, found):
         part = new[s:s + 256]
         con.execute("BEGIN")
         for path, size, mtime in part:
+            con.execute("DELETE FROM vectors WHERE file=(SELECT id FROM files WHERE path=?)", (path,))
             con.execute("INSERT INTO files(path,size,mtime) VALUES(?,?,-1) ON CONFLICT(path) DO UPDATE SET size=excluded.size, mtime=-1", (path, size))  # -1: not read to the end yet
         con.execute("COMMIT")
-        fid = [con.execute("SELECT id FROM files WHERE path=?", (p[0],)).fetchone()[0] for p in part]; rows = []; store.forget(fid)
+        fid = [con.execute("SELECT id FROM files WHERE path=?", (p[0],)).fetchone()[0] for p in part]; rows = []
         for (path, size, mtime), i, (w, h, frames, err) in zip(part, fid, pool.map(vision.shrink, [(p[0], str(small(i))) for p, i in zip(part, fid)], chunksize=2)):
             rows.append((mtime, w, h, frames, err, i)); step()
             if err:
@@ -210,34 +199,26 @@ def read_images(con, pool, found):
     return [ids[p] for p, *_ in found if p in ids]
 
 
-def move_old_vectors(con):
-    """Vectors used to be in the SQLite file."""
-    if not con.execute("SELECT 1 FROM sqlite_master WHERE name='vectors'").fetchone():
-        return
-    job["note"] = "Moving the vectors to Qdrant…"; name = f"{vision.Embedder.name}@{vision.Embedder.size}"; ids = [r[0] for r in con.execute("SELECT file FROM vectors WHERE model=? AND file IN (SELECT id FROM files)", (name,))]
-    for s in range(0, len(ids), 256):
-        q = ids[s:s + 256]; store.put(q, np.stack([np.frombuffer(con.execute("SELECT v FROM vectors WHERE file=? AND model=?", (i, name)).fetchone()[0], np.int8).reshape(8, -1) for i in q]))
-    con.execute("DROP TABLE vectors"); con.execute("VACUUM")
-
-
 def vectors(con, ids):
-    """Puts every image that is not there yet into the vector space."""
-    stage("vectors", len(ids)); done = store.have(ids); todo = sorted(set(ids) - done); job["done"] = len(ids) - len(todo)
+    name = f"{vision.Embedder.name}@{vision.Embedder.size}"; V = np.zeros((len(ids), 8, vision.Embedder.dim), np.int8); at = {i: n for n, i in enumerate(ids)}; todo = set(ids)
+    for r in con.execute("SELECT file, v FROM vectors WHERE model=?", (name,)):
+        if r["file"] in at:
+            V[at[r["file"]]] = np.frombuffer(r["v"], np.int8).reshape(8, -1); todo.discard(r["file"])
+    stage("vectors", len(ids), "Loading the model…" if todo else ""); job["done"] = len(ids) - len(todo)
     if todo:
-        job["note"] = "Loading the model…"; net = vision.Embedder(); job["note"] = ""; size = 32
-        with ThreadPoolExecutor(12) as th, ThreadPoolExecutor(1) as save:
+        net = vision.Embedder(); job["note"] = ""; todo = sorted(todo); size = 32
+        with ThreadPoolExecutor(12) as th:
             ready = lambda i: net.prepare(vision.read_small(small(i)))
-            ahead = [th.submit(lambda q: [ready(i) for i in q], todo[s:s + size]) for s in range(0, len(todo), size)]; saved = deque()
+            ahead = [th.submit(lambda q: [ready(i) for i in q], todo[s:s + size]) for s in range(0, len(todo), size)]
             try:
                 for n, f in enumerate(ahead):
-                    q = todo[n * size:(n + 1) * size]; saved.append(save.submit(store.put, q, net.vectors(f.result()))); ahead[n] = None
-                    while len(saved) > 4:
-                        saved.popleft().result()
-                    step(len(q))
-                for f in saved:
-                    f.result()
+                    q = todo[n * size:(n + 1) * size]; v = net.vectors(f.result()); ahead[n] = None
+                    for i, x in zip(q, v):
+                        V[at[i]] = x
+                    many(con, "INSERT OR REPLACE INTO vectors VALUES(?,?,?)", [(i, name, x.tobytes()) for i, x in zip(q, v)]); step(len(q))
             finally:
                 th.shutdown(cancel_futures=True)
+    return V
 
 
 class Sets:
@@ -457,12 +438,12 @@ def settle(G, ids, row, V, shape, gpu, known, surest):
 def scan(folder, exts, deep):
     con = db(); pool = None
     try:
-        cfg = load_settings(); job["note"] = "Starting Qdrant…"; vectors_db(); move_old_vectors(con); job["note"] = ""; t0 = time.time(); found = find(folder, exts, deep)
+        cfg = load_settings(); t0 = time.time(); found = find(folder, exts, deep)
         if not found:
             raise ValueError("No images of these types in that folder")
-        pool = ProcessPoolExecutor(WORKERS); ids = read_images(con, pool, found); pool.shutdown(); pool = None; t1 = time.time(); vectors(con, ids); t2 = time.time()
+        pool = ProcessPoolExecutor(WORKERS); ids = read_images(con, pool, found); pool.shutdown(); pool = None; t1 = time.time(); V = vectors(con, ids); t2 = time.time()
         shape = {r["id"]: (r["w"], r["h"]) for r in con.execute("SELECT id, w, h FROM files WHERE error IS NULL")}
-        stage("near", len(ids)); V = store.get(ids); near = vision.neighbours(V, cfg["near"], LEAST, done=step) if len(ids) > 1 else []; close = len(near); stage("match", close, "Loading the model…" if near else ""); known = {}
+        stage("near", len(ids)); near = vision.neighbours(V, cfg["near"], LEAST, done=step) if len(ids) > 1 else []; close = len(near); stage("match", close, "Loading the model…" if near else ""); known = {}
         gpu = (vision.Matcher(), vision.Comparer()) if near else None; job["note"] = ""; edges = match(ids, near, shape, gpu, known) if near else []; t3 = time.time()
         G = list(groups_of(edges)); row = {r["id"]: r for r in con.execute("SELECT * FROM files")}
         stage("best", sum(len(m) for _, _, m in G)); result = settle(G, ids, row, V, shape, gpu, known, cfg["sure"] / 100) if G else []
@@ -660,7 +641,7 @@ def full(path):
 PICK = """import os, sys, tkinter as t, tkinter.filedialog as f
 r = t.Tk(); r.withdraw(); r.attributes('-topmost', 1)
 at = sys.argv[1] if os.path.isdir(sys.argv[1]) else None
-got = f.askopenfilename(parent=r, initialdir=at or os.path.dirname(sys.argv[1]), filetypes=[('Programs', '*.exe')]) if sys.argv[2] == 'file' else f.askdirectory(parent=r, initialdir=at)
+got = f.askdirectory(parent=r, initialdir=at)
 sys.stdout.buffer.write((os.path.normpath(got) if got else '').encode())"""
 
 
@@ -731,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
         global job
         a = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         if self.path == "/pick":
-            r = subprocess.run([sys.executable, "-c", PICK, str(a.get("at", "")), str(a.get("kind", ""))], capture_output=True, creationflags=NO_WINDOW)
+            r = subprocess.run([sys.executable, "-c", PICK, str(a.get("at", ""))], capture_output=True, creationflags=NO_WINDOW)
             self.send({"path": r.stdout.decode()})
         elif self.path == "/scan":
             path = a["path"].strip().strip('"'); folder = Path(os.path.abspath(path)); exts = [e for e in a["exts"] if e in TYPES]

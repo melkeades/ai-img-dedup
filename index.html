@@ -88,9 +88,8 @@
   <div class="field"><label class="field"><span>Subfolder for each job</span><input name="job" required spellcheck="false"></label>
     <span class="note">Time: HH hours, MM minutes, SS seconds. Date: YYYY year, MO month, DD day. Now it gives: <b id="folderNow"></b></span></div>
   <label class="field"><span>How sure a copy must be before it may be removed (%)</span><input name="sure" type="number" min="80" max="99" required></label>
-  <details><summary>Models and Qdrant</summary><div class="inside">
+  <details><summary>Model and graphics card</summary><div class="inside">
     <div class="field"><span>Folder with the LoMa model (after a restart)</span><div class="row"><input name="models" aria-label="Folder with the LoMa model" required spellcheck="false"><button type="button" data-pick="folder">Choose…</button></div></div>
-    <div class="field"><span>Qdrant program</span><div class="row"><input name="qdrant" aria-label="Qdrant program" required spellcheck="false"><button type="button" data-pick="file">Choose…</button></div></div>
     <div class="two"><label class="field"><span>Graphics card number (after a restart)</span><input name="gpu" type="number" min="0" max="15" required></label>
       <label class="field"><span>Closest images compared with each one</span><input name="near" type="number" min="4" max="64" required></label></div>
   </div></details>
@@ -140,7 +139,7 @@ async function home() {
 }
 
 /* ---------- settings */
-const form = $('settings').firstChild, names = ['folder', 'job', 'sure', 'models', 'qdrant', 'gpu', 'near']; let settings, defaults;
+const form = $('settings').firstChild, names = ['folder', 'job', 'sure', 'models', 'gpu', 'near']; let settings, defaults;
 const fill = from => { names.forEach(n => form.elements[n].value = from[n]); folderNow(); $('settingsError').textContent = ''; };
 function folderNow() {
   const d = new Date(), two = n => String(n).padStart(2, '0'), t = { YYYY: d.getFullYear(), MO: two(d.getMonth() + 1), DD: two(d.getDate()), HH: two(d.getHours()), MM: two(d.getMinutes()), SS: two(d.getSeconds()) };
@@ -150,7 +149,7 @@ form.elements.folder.oninput = form.elements.job.oninput = folderNow;
 form.addEventListener('invalid', () => { form.querySelector('details').open = true; }, true);  // or a wrong value inside would stop saving without showing why
 $('openSettings').onclick = async () => { ({ now: settings, defaults } = await ask('/settings')); fill(settings); form.querySelector('details').open = false; $('settings').showModal(); };
 $('settingsReset').onclick = () => fill(defaults); $('settingsCancel').onclick = () => $('settings').close();
-form.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { const i = b.previousElementSibling, { path } = await ask('/pick', { at: i.value, kind: b.dataset.pick }); if (path) i.value = path; });
+form.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { const i = b.previousElementSibling, { path } = await ask('/pick', { at: i.value }); if (path) i.value = path; });
 form.onsubmit = async e => { e.preventDefault(); try { await ask('/settings', Object.fromEntries(names.map(n => [n, form.elements[n].value]))); $('settings').close(); } catch (err) { $('settingsError').textContent = err.message; } };
 
 /* ---------- 2: progress */

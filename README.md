@@ -12,7 +12,7 @@ Find the copies of each picture in a folder and keep the best one. Double-click 
 4. **Process** moves everything that is not selected into `_img-dedup\<date and time>` inside the scanned folder, keeping the subfolders. Nothing is deleted. `report.csv` and `report.json` in there say where each image was and where its origin is.
 5. The first screen lists every job, and scans not processed yet. Open a job to see what was removed, with the paths, and to **put images back**; a file that is already there is never overwritten.
 
-**Settings** has the folder names, how sure a copy must be, the LoMa folder, Qdrant and the graphics card.
+**Settings** has the folder names, how sure a copy must be, the LoMa folder and the graphics card.
 
 Copies means: resized, compressed, converted, cropped, mirrored, turned, recoloured, black and white, bordered, captioned, or several of these. Different photos of one subject, burst shots and AI edits are not copies.
 
@@ -20,12 +20,12 @@ Copies means: resized, compressed, converted, cropped, mirrored, turned, recolou
 
 | Step | With | Why |
 |---|---|---|
-| Vector space | DINOv3 Large (2025), 8 vectors per image: turned and mirrored; stored in Qdrant, searched on the GPU (Qdrant itself only searches on the CPU) | the original was among the 20 nearest pictures 99.9% of the time |
+| Vector space | DINOv3 Large (2025), 8 vectors per image: turned and mirrored; the GPU compares every image with every other one | the original was among the 20 nearest pictures 99.9% of the time |
 | Check the close pairs | LoMa-B64 (2026) lines the two up, then the overlap is compared | distance alone also lets in 80% of AI edits |
 | Is it surely a copy? | every image against the one its row keeps: LoMa again, and the strongest small difference between the two | one spot drawn in or redrawn makes it another picture |
 | Best copy | the same spots of every copy, at full resolution: real detail, compression, colour, clipping, what was cropped | file size and pixel count can lie |
 
-`vectordb.py` has Qdrant, `vision.py` the comparing, `quality.py` the best copy, `app.py` the rest. Qdrant is a program of its own (`data/qdrant`), started and ended with this one and reachable only from this PC. The history, the settings and the vectors are in `data/`. `check.npz` and `best.npz` are two small decisions trained on the test set by `bench/learn_check.py` and `bench/learn_quality.py`.
+`vision.py` has the comparing, `quality.py` the best copy, `app.py` the rest. The database, the history and the settings are in `data/`. `check.npz` and `best.npz` are two small decisions trained on the test set by `bench/learn_check.py` and `bench/learn_quality.py`.
 
 Everything heavy runs on GPU 0 with PyTorch; the CPU decodes the image files. On scans of more than about 500 images Triton makes the matcher 1.6 times as fast; the first such scan spends half a minute compiling.
 
@@ -33,19 +33,19 @@ DINOv3 is in the usual Hugging Face folder (`HF_HOME`), LoMa in `G:\ai-img-dedup
 
 ## The database
 
-The vectors are in Qdrant 1.21.0, everything else (files, scans, rows, history) in SQLite. Qdrant only stores them: the app loads them all and the GPU compares every image with every other one, so no copy is missed by a shortcut. Qdrant uses a GPU only to build its index, never to search.
+One SQLite file, `data/dedup.sqlite`, has everything: the files, their vectors, the scans and the history. For a search the app loads all vectors and the GPU compares every image with every other one, so no copy is missed by a shortcut.
 
-The same vectors in SQLite and in Qdrant (RTX 5090, median of 3 loads; both gave identical vectors and identical pairs):
+**Why no vector database.** Qdrant 1.21.0 was tried (commit `fd28461`) and taken out again. It found exactly the same pairs, but was slower and bigger, because it is a program of its own and every vector has to be sent to the app. It uses a GPU only to build its index, never to search. Measured on the same vectors (RTX 5090, median of 3 loads):
 
 | | SQLite, 1,000 images | Qdrant, 1,000 | SQLite, 7,000 | Qdrant, 7,000 |
 |---|---|---|---|---|
-| Load | 0.02 s | 0.45 s | 0.14 s | 2.1 s |
-| Save | 0.11 s | 0.68 s | 0.81 s | 4.2 s |
-| Start | none | 2.3 s | none | 0.8 s |
-| On disk | 16 MB | 106 MB | 115 MB | 241 MB |
+| Load | **0.02 s** | 0.45 s | **0.14 s** | 2.1 s |
+| Save | **0.11 s** | 0.68 s | **0.81 s** | 4.2 s |
+| Start | **none** | 2.3 s | **none** | 0.8 s |
+| On disk | **16 MB** | 106 MB | **115 MB** | 241 MB |
 | GPU search | 0.1 s | 0.1 s | 0.35 s | 0.35 s |
 
-With 100,000 made-up images SQLite loads in 1.9 s (1.6 GB) and the GPU search takes 4.4 s.
+With 100,000 made-up images SQLite loads in 1.9 s (1.6 GB) and the GPU search takes 4.4 s. The search grows with the square of the number of images, so 2 million would take about half an hour; from there on a vector database that searches by itself may be worth another look, at the price of missing some copies.
 
 ## Test results
 
@@ -78,7 +78,7 @@ The test set is made from 60 photos: 120 pictures with 56 damaged or edited copi
 - 462 copies were joined, 152 were shown in Maybe not copies, 20 were missed.
 - Where one copy was clearly the best, the pick was wrong in 4 of 179 rows, all in Likely.
 
-**Speed** before Qdrant and the last check (960 images of up to 9 megapixels, 118 groups, RTX 5090): 1 min 45 s once the GPU is warm: reading 15 s, vectors 17 s, close pairs 39 s, best copy 32 s. The very first scan took 3 min, as it loads the models and compiles.
+**Speed** before the last check was added (960 images of up to 9 megapixels, 118 groups, RTX 5090): 1 min 45 s once the GPU is warm: reading 15 s, vectors 17 s, close pairs 39 s, best copy 32 s. The very first scan took 3 min, as it loads the models and compiles.
 
 ## Limits
 
