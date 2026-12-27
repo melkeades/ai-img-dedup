@@ -85,7 +85,8 @@ The test set is made from 60 photos: 120 pictures with 56 damaged or edited copi
 - The original against its own 10% JPG enlarged ten times to BMP: right on all 452 clean pictures, wrong on 1 of 349 grainy ones.
 - It decides only between copies that show the same area in the same colours. Cropped, stretched and recoloured copies are still judged by the measured numbers, as with the switch off.
 - On the older test set, which the numbers were trained for, both are equally good.
-- Weakest: strong denoising of drawings (88%), and grainy originals against denoised copies (96%).
+- Weakest: grainy originals against lightly blurred copies (60% of pairs right), and strong denoising of drawings (88%).
+- [docs/MLP best pick.md](docs/MLP%20best%20pick.md) describes the dataset, the training, what failed and what worked.
 - `bench/picker/PASS.md` has the rules it had to pass, written before the results.
 
 **The whole program** on eight made-up folders (634 copies to find, AI edits mixed in). The limits were chosen with some of the same photos, so expect a little worse on others.
