@@ -1,12 +1,12 @@
 """Does a tiny network that sees both copies beat the MLP on 24 measured numbers? Same pictures for both.
-python bench/picker/canary.py make train 0 3 (part 0 of 3; also make test 0 1) | train"""
+python bench/picker/canary.py make train 0 3 (part 0 of 3; also make test 0 1) | train     TRIAL_PHOTOS: the folder with the 60 JPG photos"""
 import json, os, pickle, random, sys, time, warnings
 from collections import defaultdict
 from multiprocessing import Pool
 from pathlib import Path
 import numpy as np
 D = Path(__file__).parent; sys.path[:0] = [str(D), str(D / "frozen")]; import damage
-OUT = Path(os.environ.get("PICKER_OUT", D.parent / "data/picker")); SRC = Path("E:/OneDrive/Docs/ChatGPT/GPT-lora/src"); T = 160; warnings.filterwarnings("ignore")
+OUT = Path(os.environ.get("PICKER_OUT", D.parent / "data/picker")); SRC = Path(os.environ.get("TRIAL_PHOTOS", "photos")); T = 160; warnings.filterwarnings("ignore")
 UNSEEN = ("screen", "emoji")
 
 def jobs():
