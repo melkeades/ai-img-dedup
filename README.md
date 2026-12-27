@@ -12,7 +12,7 @@ Find the copies of each picture in a folder and keep the best one. Double-click 
 4. **Process** moves everything that is not selected into `_img-dedup\<date and time>` inside the scanned folder, keeping the subfolders. Nothing is deleted. `report.csv` and `report.json` in there say where each image was and where its origin is.
 5. The first screen lists every job, and scans not processed yet. Open a job to see what was removed, with the paths, and to **put images back**; a file that is already there is never overwritten.
 
-**Settings** has the folder names, how sure a copy must be, the LoMa folder and the graphics card.
+**Settings** has the folder names, how sure a copy must be, **MLP best pick** (on by default), the LoMa folder and the graphics card.
 
 Copies means: resized, compressed, converted, cropped, mirrored, turned, recoloured, black and white, bordered, captioned, or several of these. Different photos of one subject, burst shots and AI edits are not copies.
 
@@ -24,8 +24,9 @@ Copies means: resized, compressed, converted, cropped, mirrored, turned, recolou
 | Check the close pairs | LoMa-B64 (2026) lines the two up, then the overlap is compared | distance alone also lets in 80% of AI edits |
 | Is it surely a copy? | every image against the one its row keeps: LoMa again, and the strongest small difference between the two | one spot drawn in or redrawn makes it another picture |
 | Best copy | the same spots of every copy, at full resolution: real detail, compression, colour, clipping, what was cropped | file size and pixel count can lie |
+| MLP best pick | a small network of our own (0.5 million parameters, two of them averaged) looks at 9 places of every two copies in full detail | a picture enlarged from a bad JPG is bigger in every way, but not better |
 
-`vision.py` has the comparing, `quality.py` the best copy, `app.py` the rest. The database, the history and the settings are in `data/`. `check.npz` and `best.npz` are two small decisions trained on the test set by `bench/learn_check.py` and `bench/learn_quality.py`.
+`vision.py` has the comparing, `quality.py` and `picker.py` the best copy, `app.py` the rest. The database, the history and the settings are in `data/`. `check.npz` and `best.npz` are two small decisions trained on the test set by `bench/learn_check.py` and `bench/learn_quality.py`; `picker.npz` is the network behind MLP best pick, trained by `bench/picker/`.
 
 Everything heavy runs on GPU 0 with PyTorch; the CPU decodes the image files. On scans of more than about 500 images Triton makes the matcher 1.6 times as fast; the first such scan spends half a minute compiling.
 
@@ -72,11 +73,33 @@ The test set is made from 60 photos: 120 pictures with 56 damaged or edited copi
 | Most pixels | 87% | 11% |
 | Q-ReAlign Mini (2026 quality model) | 64% | 24% |
 
+**MLP best pick** (final test: 349 photos never used before, 23 worse copies of each, most of them made with other programs than in the training)
+
+| Groups of photo copies | Biggest file | Switched off | Switched on | "Sure" picks right |
+|---|---|---|---|---|
+| 2 copies, saved again or resized | 72% | 82% | **99.8%** | 99.9% |
+| 10 copies, saved again or resized | 22% | 23% | **99.2%** | 99.9% |
+| 10 copies, some also sharpened, blurred, noisy or denoised | 4% | 23% | **96.1%** | 100% |
+| The same with grainy, soft originals like full-size camera photos | 1% | 10% | **85.1%** | 99.2% |
+
+- The original against its own 10% JPG enlarged ten times to BMP: right on all 452 clean pictures, wrong on 1 of 349 grainy ones.
+- It decides only between copies that show the same area in the same colours. Cropped, stretched and recoloured copies are still judged by the measured numbers, as with the switch off.
+- On the older test set, which the numbers were trained for, both are equally good.
+- Weakest: strong denoising of drawings (88%), and grainy originals against denoised copies (96%).
+- `bench/picker/PASS.md` has the rules it had to pass, written before the results.
+
 **The whole program** on eight made-up folders (634 copies to find, AI edits mixed in). The limits were chosen with some of the same photos, so expect a little worse on others.
 
-- None of the 379 images it would move was a different picture or an AI edit.
-- 462 copies were joined, 152 were shown in Maybe not copies, 20 were missed.
-- Where one copy was clearly the best, the pick was wrong in 4 of 179 rows, all in Likely.
+| | Switched off | Switched on |
+|---|---|---|
+| "Sure" rows with clearly the best copy picked | 95 | **137** |
+| "Sure" rows with a worse copy picked | 0 | 0 |
+| "Likely" rows with clearly the best copy picked | 80 | 48 |
+| "Likely" rows with a worse copy picked | 3 | 5 |
+| Rows left in Can't decide | 45 | 32 |
+
+- No AI edit was ever picked to be kept.
+- 614 of the 634 copies were found, some of them shown in Maybe not copies; 20 were missed.
 
 **Speed** before the last check was added (960 images of up to 9 megapixels, 118 groups, RTX 5090): 1 min 45 s once the GPU is warm: reading 15 s, vectors 17 s, close pairs 39 s, best copy 32 s. The very first scan took 3 min, as it loads the models and compiles.
 

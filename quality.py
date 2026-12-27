@@ -127,7 +127,8 @@ def pair(a, b):
     band = lambda lo, hi: float(np.mean(d[k[int(len(k) * lo):max(int(len(k) * lo) + 1, int(len(k) * hi))]])) if len(k) else 0.
     m = lambda key: float(np.nanmean(a[key][on]) - np.nanmean(b[key][on])) if on.any() else 0.
     lr = lambda x, y, e: float(np.log((x + e) / (y + e)))
-    A, B = shape(a["M"]), shape(b["M"]); inter = cv2.intersectConvexConvex(A, B)[0]; aa, ab = cv2.contourArea(A), cv2.contourArea(B)
+    A, B = shape(a["M"]), shape(b["M"]); aa, ab = cv2.contourArea(A), cv2.contourArea(B)
+    inter = min(aa, ab) if np.abs(A - B).max() < .005 else cv2.intersectConvexConvex(A, B)[0]  # OpenCV gets nearly identical shapes wrong, now and then completely
     hue = float(np.linalg.norm(np.nanmean(a["hue"][on] - b["hue"][on], 0))) if on.any() else 0.
     f = [lr(ra, rb, 1), lr(a["px"], b["px"], 1), band(.2, .45), band(.45, .7), band(.7, .88), band(.88, 1), m("block"), m("noise"), m("sharp"), m("chroma"),
          float((a["tone"] < 1.5) - (b["tone"] < 1.5)) * -1, lr(a["tone"], b["tone"], 2), m("light"), a["clip0"] - b["clip0"], a["clip1"] - b["clip1"], a["gaps"] - b["gaps"], a["flat"] - b["flat"],

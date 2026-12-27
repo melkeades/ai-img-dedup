@@ -42,7 +42,7 @@
   #setup { max-width:760px; margin-top:7vh; padding-bottom:60px; } #setup .top { display:flex; justify-content:space-between; align-items:center; } h1 { font-size:20px; font-weight:600; margin:0; } h2 { font-size:13px; font-weight:400; color:var(--dim); margin:14px 0 0; }
   #past { display:grid; gap:6px; } .job { display:grid; grid-template-columns:1fr auto; gap:2px 14px; text-align:left; padding:10px 14px; } .job b { font-weight:600; overflow-wrap:anywhere; } .job small { color:var(--dim); font-size:13px; } .job .n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; } .job.open small:last-child { color:var(--accent); }
   .path { width:0; min-width:100%; padding-bottom:4px; color:#808080; font-size:12px; line-height:16px; text-align:center; overflow-wrap:anywhere; } #jobGroups .pics { align-items:flex-end; } #jobGroups .group { contain-intrinsic-size:auto calc(var(--row) + 110px); } .back { display:block; height:27px; margin:6px auto 0; padding:0 10px; font-size:12px; } .state { height:27px; margin-top:6px; line-height:27px; font-size:12px; color:#808080; text-align:center; } .item.gone .pic { opacity:.35; }
-  #settings { width:min(640px, calc(100vw - 32px)); color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:20px; } #settings form { display:grid; gap:16px; } #settings .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; } #settings input { width:100%; min-width:0; } #settings .row input { width:auto; } #settings .note { color:var(--dim); font-size:13px; } #settings .inside { display:grid; gap:16px; padding-top:14px; } summary { cursor:pointer; color:var(--dim); } .foot { display:flex; gap:8px; justify-content:flex-end; } .foot button:first-child { margin-right:auto; }
+  #settings { width:min(640px, calc(100vw - 32px)); color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:20px; } #settings form { display:grid; gap:16px; } #settings .two { display:grid; grid-template-columns:1fr 1fr; gap:16px; } #settings input { width:100%; min-width:0; } #settings .row input { width:auto; } #settings .switch input { width:38px; } #settings .switch span { font-size:16px; color:var(--text); } #settings .note { color:var(--dim); font-size:13px; } #settings .inside { display:grid; gap:16px; padding-top:14px; } summary { cursor:pointer; color:var(--dim); } .foot { display:flex; gap:8px; justify-content:flex-end; } .foot button:first-child { margin-right:auto; }
   html:has(dialog[open]) { overflow:hidden; }
   @media (max-width:640px) { #settings .two { grid-template-columns:1fr; } }
 </style>
@@ -88,6 +88,8 @@
   <div class="field"><label class="field"><span>Subfolder for each job</span><input name="job" required spellcheck="false"></label>
     <span class="note">Time: HH hours, MM minutes, SS seconds. Date: YYYY year, MO month, DD day. Now it gives: <b id="folderNow"></b></span></div>
   <label class="field"><span>How sure a copy must be before it may be removed (%)</span><input name="sure" type="number" min="80" max="99" required></label>
+  <div class="field"><label class="check switch"><span>MLP best pick</span><input name="mlp" type="checkbox" role="switch"></label>
+    <span class="note">A small network compares the copies in full detail to choose the best one. Used from the next scan on.</span></div>
   <details><summary>Model and graphics card</summary><div class="inside">
     <div class="field"><span>Folder with the LoMa model (after a restart)</span><div class="row"><input name="models" aria-label="Folder with the LoMa model" required spellcheck="false"><button type="button" data-pick="folder">Choose…</button></div></div>
     <div class="two"><label class="field"><span>Graphics card number (after a restart)</span><input name="gpu" type="number" min="0" max="15" required></label>
@@ -139,8 +141,8 @@ async function home() {
 }
 
 /* ---------- settings */
-const form = $('settings').firstChild, names = ['folder', 'job', 'sure', 'models', 'gpu', 'near']; let settings, defaults;
-const fill = from => { names.forEach(n => form.elements[n].value = from[n]); folderNow(); $('settingsError').textContent = ''; };
+const form = $('settings').firstChild, names = ['folder', 'job', 'sure', 'models', 'gpu', 'near', 'mlp']; let settings, defaults;
+const fill = from => { names.forEach(n => { const e = form.elements[n]; if (e.type === 'checkbox') e.checked = from[n]; else e.value = from[n]; }); folderNow(); $('settingsError').textContent = ''; };
 function folderNow() {
   const d = new Date(), two = n => String(n).padStart(2, '0'), t = { YYYY: d.getFullYear(), MO: two(d.getMonth() + 1), DD: two(d.getDate()), HH: two(d.getHours()), MM: two(d.getMinutes()), SS: two(d.getSeconds()) };
   $('folderNow').textContent = form.elements.folder.value + '\\' + form.elements.job.value.replace(/(?<![A-Za-z])(?:YYYY|MO|DD|HH|MM|SS)+(?![A-Za-z])/g, m => m.replace(/YYYY|MO|DD|HH|MM|SS/g, k => t[k]));
@@ -150,7 +152,7 @@ form.addEventListener('invalid', () => { form.querySelector('details').open = tr
 $('openSettings').onclick = async () => { ({ now: settings, defaults } = await ask('/settings')); fill(settings); form.querySelector('details').open = false; $('settings').showModal(); };
 $('settingsReset').onclick = () => fill(defaults); $('settingsCancel').onclick = () => $('settings').close();
 form.querySelectorAll('[data-pick]').forEach(b => b.onclick = async () => { const i = b.previousElementSibling, { path } = await ask('/pick', { at: i.value }); if (path) i.value = path; });
-form.onsubmit = async e => { e.preventDefault(); try { await ask('/settings', Object.fromEntries(names.map(n => [n, form.elements[n].value]))); $('settings').close(); } catch (err) { $('settingsError').textContent = err.message; } };
+form.onsubmit = async e => { e.preventDefault(); try { await ask('/settings', Object.fromEntries(names.map(n => { const e = form.elements[n]; return [n, e.type === 'checkbox' ? e.checked : e.value]; }))); $('settings').close(); } catch (err) { $('settingsError').textContent = err.message; } };
 
 /* ---------- 2: progress */
 const STEPS = [['read', 'Reading images'], ['vectors', 'Placing them in the vector space'], ['near', 'Finding the closest images'], ['match', 'Checking the closest pairs'], ['best', 'Finding the best copy'], ['check', 'Making sure each one is a copy']];

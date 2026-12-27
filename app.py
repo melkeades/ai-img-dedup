@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).parent
 DATA = Path(os.environ.get("DEDUP_DATA", HERE / "data"))
 SETTINGS = DATA / "settings.json"  # only what differs from the defaults
-DEFAULTS = {"folder": "_img-dedup", "job": "YYYY-MO-DD-HH-MM", "sure": 90, "near": 16, "models": os.environ.get("DEDUP_MODELS", r"G:\ai-img-dedup-models"), "gpu": 0}
+DEFAULTS = {"folder": "_img-dedup", "job": "YYYY-MO-DD-HH-MM", "sure": 90, "near": 16, "models": os.environ.get("DEDUP_MODELS", r"G:\ai-img-dedup-models"), "gpu": 0, "mlp": True}
 RANGES = {"sure": (80, 99), "near": (4, 64), "gpu": (0, 15)}
 WORDS = {"sure": "The percentage for a sure copy", "near": "The number of neighbours", "gpu": "The graphics card"}
 STAMP = re.compile(r"(?<![A-Za-z])(?:YYYY|MO|DD|HH|MM|SS)+(?![A-Za-z])")
@@ -35,6 +35,8 @@ def check_settings(new):
                 raise ValueError(f"{WORDS[key]} must be a number") from None
             if not low <= v <= high:
                 raise ValueError(f"{WORDS[key]} must be from {low} to {high}")
+        elif isinstance(default, bool):
+            v = v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "on", "yes")
         else:
             v = str(v).strip().strip('"')
         out[key] = v
@@ -69,7 +71,7 @@ for _k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import numpy as np
 
-import quality, vision
+import picker, quality, vision
 
 PORT = int(os.environ.get("DEDUP_PORT", 8299))
 COMPILED = DATA / "compiled"; os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(COMPILED))
@@ -352,9 +354,10 @@ def ahead(th, fn, items, most):
         yield waiting.popleft().result()
 
 
-def measure_groups(G, ids, row):
-    """Every copy of every group, measured at full resolution (None if it cannot be), with its pixels while they fit in KEEP, and the group's small reference picture."""
-    net = quality.Measurer() if G else None
+def measure_groups(G, ids, row, mlp=False):
+    """Every copy of every group, measured at full resolution (None if it cannot be), with its pixels while they fit in KEEP, and the group's small reference picture.
+    With mlp, every measurement also carries what the picker says of the whole group: its tables, and this copy's place in them."""
+    net = quality.Measurer() if G else None; best = picker.Picker() if G and mlp and picker.FILE.is_file() else None
 
     def ready(x):
         try:
@@ -364,10 +367,15 @@ def measure_groups(G, ids, row):
     with ThreadPoolExecutor(DECODERS) as th:
         images = ahead(th, ready, (x for _, _, lay in G for x in lay), DECODERS * 2); refs = ahead(th, lambda g: vision.read_small(small(ids[g[1]])), G, 8)
         for (_, _, lay), a in zip(G, refs):
-            boxes = quality.spots(a); out = []; pixels = []; room = KEEP
+            boxes = quality.spots(a); out = []; pixels = []; room = KEEP; cuts = []; plan = best and best.plan([(row[ids[x]]["w"], row[ids[x]]["h"]) for x in lay], list(lay.values()), a.shape[1], a.shape[0], boxes)
             for M in lay.values():
                 image = next(images); step(); out.append(net(image, M, boxes, a.shape[1], a.shape[0]) if image else None)
+                cuts.append(best.cut(image[0], M, plan) if plan and image else None)
                 room -= image[0].nbytes if image else 0; pixels.append(image[0] if image and room > 0 else None)
+            if plan:
+                on = [i for i, m in enumerate(out) if m and cuts[i]]; table = best.judge([out[i] for i in on], [cuts[i] for i in on], plan) if len(on) > 1 and plan["owner"] in on else None
+                for n, i in enumerate(on):
+                    out[i]["picker"] = (table, n) if table else None
             yield out, pixels, a
 
 
@@ -376,7 +384,7 @@ def choose(measured, info, pixels, ref, enlarged):
     n = len(measured); proven = []
     if n == 1 or any(m is None for m in measured):
         return "unsure", 0., list(range(n)), [], []
-    good, equal = quality.at_least_as_good(measured); np.fill_diagonal(good, 1)
+    good, equal = quality.at_least_as_good(measured); np.fill_diagonal(good, 1); picker.overrule(measured, good, equal)
     big = [i for i in range(n) if quality.looks_enlarged(measured[i])]; rest = [i for i in range(n) if i not in big]
     if big and rest:  # is one of the others what these were enlarged from?
         whole = lambda i: (vision.load(info[i]["path"]) if pixels[i] is None else pixels[i], measured[i])
@@ -393,12 +401,12 @@ def choose(measured, info, pixels, ref, enlarged):
     return "sure" if s >= SURE else "likely", s, order, [best], proven
 
 
-def settle(G, ids, row, V, shape, gpu, known, surest):
+def settle(G, ids, row, V, shape, gpu, known, surest, mlp=False):
     """The rows to show: (tab, how sure, [(image, keep)]). Every image is compared directly with the one its row would keep. One that is not surely a copy of it
     leaves the row and is shown in the "doubt" tab, next to that one and with nothing selected, so it is never moved unasked."""
     enlarged, spot = quality.Enlarged(), vision.Different(); out, heads, todo = [], defaultdict(list), []
     pick = lambda members, m, pixels, ref: choose([m[x] for x in members], [row[ids[x]] for x in members], pixels, ref, enlarged)
-    for n, ((_, _, lay), (measured, pixels, ref)) in enumerate(zip(G, measure_groups(G, ids, row))):
+    for n, ((_, _, lay), (measured, pixels, ref)) in enumerate(zip(G, measure_groups(G, ids, row, mlp))):
         members = list(lay); m = dict(zip(members, measured)); todo.append((n, members, lay, m, ref, pick(members, m, pixels, ref)))
     stage("check", sum(len(t[1]) - 1 for t in todo))
 
@@ -446,7 +454,7 @@ def scan(folder, exts, deep):
         stage("near", len(ids)); near = vision.neighbours(V, cfg["near"], LEAST, done=step) if len(ids) > 1 else []; close = len(near); stage("match", close, "Loading the model…" if near else ""); known = {}
         gpu = (vision.Matcher(), vision.Comparer()) if near else None; job["note"] = ""; edges = match(ids, near, shape, gpu, known) if near else []; t3 = time.time()
         G = list(groups_of(edges)); row = {r["id"]: r for r in con.execute("SELECT * FROM files")}
-        stage("best", sum(len(m) for _, _, m in G)); result = settle(G, ids, row, V, shape, gpu, known, cfg["sure"] / 100) if G else []
+        stage("best", sum(len(m) for _, _, m in G)); result = settle(G, ids, row, V, shape, gpu, known, cfg["sure"] / 100, cfg["mlp"]) if G else []
         result.sort(key=lambda g: row[g[2][0][0]]["path"].lower())
         con.execute("BEGIN"); con.execute("DELETE FROM scans WHERE folder=?", (str(folder),))
         sid = con.execute("INSERT INTO scans(folder,made,state,errors) VALUES(?,?,'finished',?)", (str(folder), datetime.now().isoformat(timespec="seconds"), json.dumps(job["errors"]))).lastrowid
